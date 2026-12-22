@@ -60,6 +60,29 @@
   .rp-grade.rp-close { color: var(--rp-near); }
   .rp-rows i { font-style: normal; font-weight: 600; color: var(--tp-accent); }
   .rp-warn { font-size: 12px; font-weight: 600; color: var(--rp-near); }
+  .rp-picker { display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+  .rp-shelf { display: flex; flex-direction: column; gap: 8px; max-height: 148px; overflow-y: auto; padding: 5px; }
+  .rp-dots { display: grid; grid-template-columns: 76px 1fr; gap: 8px; align-items: start; }
+  .rp-dots > div { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rp-dots > span { line-height: 26px; }
+  .rp-dot { width: 26px; height: 26px; border-radius: 50% !important; box-shadow: inset 0 0 0 1px var(--rp-line); }
+  .rp-dot[aria-pressed="true"] { outline: 3px solid var(--tp-accent); outline-offset: 1px; }
+  .rp-any { display: inline-flex; align-items: center; gap: 6px; height: 32px; cursor: pointer; }
+  .rp-any input { width: 32px; height: 28px; padding: 0; border: 1px solid var(--rp-line); border-radius: 6px; background: none; cursor: pointer; }
+  .rp-chip { display: inline-flex; align-items: center; height: 32px; border: 1px solid var(--tp-divider); border-radius: 8px; }
+  .rp-chip.rp-on { border-color: var(--tp-accent); }
+  .rp-chip button { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 8px; }
+  .rp-chip button + button { padding: 0 10px 0 6px; font-size: 16px; color: var(--tp-text-muted); }
+  .rp-pics { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .rp-tall { display: flex; flex-direction: column; align-items: stretch; }
+  .rp-tall .rp-pic { position: relative; width: 100%; height: auto; aspect-ratio: 4 / 3; }
+  .rp-tall .rp-btn { align-self: flex-start; }
+  .rp-wait > img { opacity: 0.35; }
+  .rp-tint, .rp-drawn { position: absolute; inset: 5%; isolation: isolate; }
+  .rp-tint > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .rp-tint > div { mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+  .rp-pic .rp-tint img { object-fit: contain; mix-blend-mode: multiply; }
+  .rp-pic .rp-drawn img { object-fit: contain; }
   .rp-empty { padding: 32px 12px; text-align: center; color: var(--tp-text-muted); }
   .rp-more { display: flex; justify-content: center; padding-top: 12px; }
   @media (max-width: 640px) {
@@ -74,6 +97,8 @@
   }
 </style>
 <div class="rp">
+  <div class="rp-seg" data-by role="group" style="align-self: flex-start; flex-shrink: 0"></div>
+  <div class="rp-picker" data-picker hidden></div>
   <div class="rp-printers" data-printers role="group"></div>
   <div class="rp-bar">
     <div class="rp-seg" data-tabs role="group"></div>

@@ -1,6 +1,10 @@
 // node --test source/test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import zlib from "node:zlib";
+import { byColor, colorsOf, plateWith } from "./bycolor.js";
+import { openZip, paintSlot, readThreeMf, recolor } from "./threemf.js";
+import { distance } from "./match.js";
 import { factsOf, openLibrary } from "./library.js";
 import { assign, evaluate, grade, groupParts, hasShort, needsOf, plateRange } from "./match.js";
 import { fetchLoaded, readLoaded } from "./spoolswitch.js";
@@ -208,4 +212,81 @@ test("a big library is quick to work through", () => {
   const ms = performance.now() - from;
   console.log(`# 500 six-plate models: ${Math.round(ms)} ms`);
   assert.ok(ms < 5000);
+});
+
+test("by color: exact, close, other and none", () => {
+  const files = (...filaments) => model(filaments);
+  assert.equal(byColor(files(f("PLA", RED), f("PLA", BLACK)), [RED]).status, "same");
+  const close = byColor(files(f("PLA", "#35B560"), f("PLA", BLACK)), ["#00AE42"]);
+  assert.ok(["same", "close"].includes(close.status));
+  assert.equal(byColor(files(f("PLA", "#202020")), [BLACK]).status, "close");
+  assert.equal(byColor(files(f("PLA", BLUE)), [RED]).status, null);
+  assert.equal(byColor({ files: [] }, [RED]).status, "none");
+  assert.equal(byColor(files(f("PLA", null)), [RED]).status, "none");
+  assert.equal(byColor(files(f("PETG", RED)), [RED], { material: "PLA" }).status, null);
+  assert.equal(byColor(files(f("PETG", null)), [RED], { material: "PLA" }).status, null);
+});
+test("by several colors: any, or each with a filament of its own", () => {
+  const m = model([f("PLA", RED), f("PLA", BLACK)]);
+  assert.equal(byColor(m, [RED, BLUE]).status, "same");
+  assert.equal(byColor(m, [RED, BLUE], { all: true }).status, null);
+  assert.equal(byColor(m, [RED, "#202020"], { all: true }).status, "close");
+  assert.equal(byColor(m, [BLACK, "#080808"], { all: true }).status, null);
+});
+test("the inventory's colors once each, and the plate a color is on", () => {
+  assert.deepEqual(colorsOf([spool("PLA", RED), spool("PETG", RED), spool("PLA", [])]).map((c) => [c.hex, c.spools.length]), [[RED, 2]]);
+  assert.equal(plateWith(model([], [[f("PLA", RED)], [f("PLA", BLUE)]]).files[0].profile, BLUE), 2);
+  assert.equal(plateWith({ plates: [] }, BLUE), null);
+});
+
+/** A zip of these files, packed. */
+function zip(files) {
+  const parts = [], central = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const raw = Buffer.from(text), data = zlib.deflateRawSync(raw), n = Buffer.from(name);
+    const head = Buffer.alloc(30), entry = Buffer.alloc(46);
+    head.writeUInt32LE(0x04034b50); head.writeUInt16LE(8, 8); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(raw.length, 22); head.writeUInt16LE(n.length, 26);
+    entry.writeUInt32LE(0x02014b50); entry.writeUInt16LE(8, 10); entry.writeUInt32LE(data.length, 20); entry.writeUInt32LE(raw.length, 24); entry.writeUInt16LE(n.length, 28); entry.writeUInt32LE(offset, 42);
+    parts.push(head, n, data); central.push(entry, n);
+    offset += 30 + n.length + data.length;
+  }
+  const dir = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(Object.keys(files).length, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
+  const all = Buffer.concat([...parts, dir, end]);
+  return all.buffer.slice(all.byteOffset, all.byteOffset + all.length);
+}
+const TRI = (paint = "") => `<mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="2" v3="1"${paint}/></triangles></mesh>`;
+const project = {
+  "_rels/.rels": '<Relationships><Relationship Target="/3D/3dmodel.model" Id="r" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>',
+  "3D/3dmodel.model": `<model><resources><object id="1" type="model"><components><component p:path="/3D/Objects/a.model" objectid="5" transform="1 0 0 0 1 0 0 0 1 10 0 0"/><component p:path="/3D/Objects/a.model" objectid="6"/></components></object><object id="2" type="model">${TRI(' paint_color="8"')}</object></resources><build><item objectid="1" transform="0 1 0 -1 0 0 0 0 1 0 0 5"/><item objectid="2"/></build></model>`,
+  "3D/Objects/a.model": `<model><resources><object id="5" type="model">${TRI()}</object><object id="6" type="model">${TRI()}</object></resources></model>`,
+  "Metadata/project_settings.config": JSON.stringify({ filament_colour: ["#E02020FF", "#000000", "#1040D0"] }),
+  "Metadata/model_settings.config": `<config><object id="1"><metadata key="extruder" value="1"/><part id="5" subtype="normal_part"><metadata key="extruder" value="3"/></part><part id="6" subtype="modifier_part"><metadata key="extruder" value="2"/></part></object><object id="2"><metadata key="extruder" value="1"/></object><plate><metadata key="plater_id" value="1"/><model_instance><metadata key="object_id" value="1"/></model_instance></plate><plate><metadata key="plater_id" value="2"/><model_instance><metadata key="object_id" value="2"/></model_instance></plate></config>`,
+};
+test("a 3MF's triangles come out by filament, in place, modifiers left out", async () => {
+  const { palette, parts } = await readThreeMf(zip(project));
+  assert.deepEqual(palette, [RED, BLACK, BLUE]);
+  const bySlot = new Map(parts.map((part) => [part.slot, part.positions]));
+  assert.deepEqual([...bySlot.keys()].toSorted(), [0, 1, 2]); // the object's, the painted triangle's, the part's
+  // The part moves 10 along x, then its item turns that to y and lifts it 5.
+  assert.deepEqual([...bySlot.get(2).slice(0, 3)], [0, 10, 5]);
+  assert.equal(bySlot.get(2).length, 18);
+  assert.deepEqual(new Map(parts.map((part) => [part.slot, part.plate])).get(2), 1);
+});
+test("one plate on its own", async () => {
+  const { parts } = await readThreeMf(zip(project), 2);
+  assert.deepEqual(parts.map((part) => part.slot).toSorted(), [0, 1]);
+});
+test("a file's own color groups", async () => {
+  const xml = `<model><resources><m:colorgroup id="9"><m:color color="#20A040FF"/><m:color color="#FFFFFF"/></m:colorgroup><object id="1" pid="9" pindex="0">${TRI(' pid="9" p1="1"')}</object></resources><build><item objectid="1"/></build></model>`;
+  const { palette, parts } = await readThreeMf(zip({ "3D/3dmodel.model": xml }));
+  assert.deepEqual(palette, [GREEN, WHITE]);
+  assert.deepEqual(parts.map((part) => part.slot).toSorted(), [0, 1]);
+});
+test("only the named color changes, and one that isn't there changes nothing", () => {
+  assert.deepEqual(recolor([RED, BLACK, null], RED, BLUE, distance), [BLUE, BLACK, null]);
+  assert.equal(recolor([RED, BLACK], GREEN, BLUE, distance), null);
+  assert.deepEqual(["4", "8", "0C", "1C", "", null].map(paintSlot), [0, 1, 2, 3, null, null]);
+  assert.throws(() => openZip(new ArrayBuffer(40)), /not a 3MF/);
 });

@@ -1,11 +1,15 @@
 // The window: the printers and what's in them along the top, and below them the library's models that print with it.
 
-import { nameOf } from "./colour.js";
-import { evaluate, groupParts, hasClose, hasShort, MODES, plateRange } from "./match.js";
+import { byColor, colorsOf, MAX_PICKS, plateWith } from "./bycolor.js";
+import { nameOf, normaliseHex } from "./colour.js";
+import { evaluate, family, groupParts, hasClose, hasShort, MODES, plateRange } from "./match.js";
 import { openLibrary } from "./library.js";
+import { createPictures, drawable, DRAW_BY_ITSELF } from "./pictures.js";
 import { fetchLoaded } from "./spoolswitch.js";
 
 const TABS = ["ready", "one", "swap", "missing", "unknown"];
+/** The other view's: models by a picked color, exact, close, and those that name none. */
+const COLOR_TABS = ["same", "close", "none"];
 const SHOWN = 60;
 /** How often what's loaded is looked at again while the window is open. */
 const EVERY_MS = 60_000;
@@ -31,22 +35,30 @@ const spoolName = (spool) => `${[spool.brand, spool.name || spool.material].filt
 export default async function mount(thingport) {
   const { root, storage, models, t } = thingport;
   const at = (name) => root.querySelector(`[data-${name}]`);
-  const el = { printers: at("printers"), tabs: at("tabs"), search: at("search"), mode: at("mode"), min: at("min"), notes: at("notes"), list: at("list"), refresh: root.querySelector('[data-act="refresh"]') };
+  const el = { printers: at("printers"), tabs: at("tabs"), search: at("search"), mode: at("mode"), min: at("min"), notes: at("notes"), list: at("list"), by: at("by"), picker: at("picker"), refresh: root.querySelector('[data-act="refresh"]') };
   const library = openLibrary(thingport);
 
   // What's picked, kept for next time: printers left out, how colors compare, the fewest colors and the tab.
-  const view = { off: [], mode: "close", min: 1, tab: "ready" };
+  const view = { off: [], mode: "close", min: 1, tab: "ready", by: "loaded", colorTab: "same", picks: [], shownIn: null, all: false, material: "" };
   const kept = await storage.get(VIEW_KEY).catch(() => null);
   if (kept && typeof kept === "object") {
     if (Array.isArray(kept.off)) view.off = kept.off.filter((key) => typeof key === "string");
     if (MODES.includes(kept.mode)) view.mode = kept.mode;
     if ([1, 2, 3, 4].includes(kept.min)) view.min = kept.min;
     if (TABS.includes(kept.tab)) view.tab = kept.tab;
+    if (kept.by === "color") view.by = "color";
+    if (COLOR_TABS.includes(kept.colorTab)) view.colorTab = kept.colorTab;
+    if (Array.isArray(kept.picks)) view.picks = [...new Set(kept.picks.map(normaliseHex).filter(Boolean))].slice(0, MAX_PICKS);
+    view.shownIn = view.picks.includes(kept.shownIn) ? kept.shownIn : (view.picks[0] ?? null);
+    view.all = kept.all === true;
+    if (typeof kept.material === "string") view.material = kept.material;
   }
   const saveView = () => void storage.set(VIEW_KEY, view).catch(() => {});
 
   let loaded = null;
   let results = null;
+  let byColors = null;
+  const pictures = createPictures(thingport, el.list);
   let query = "";
   let shown = SHOWN;
   let closed = false;
@@ -66,7 +78,57 @@ export default async function mount(thingport) {
   el.min.value = String(view.min);
   el.min.setAttribute("aria-label", t("filter.colors"));
 
+  const inColors = () => view.by === "color";
+  const spoolsAll = () => [...loaded.printers.flatMap((printer) => printer.slots.flatMap((slot) => slot.spool ?? [])), ...loaded.shelf];
   const isOn = (printer) => !view.off.includes(printer.key);
+
+  function drawViews() {
+    el.by.innerHTML = ["loaded", "color"]
+      .map((by) => `<button type="button" data-by="${by}" aria-pressed="${view.by === by}">${escapeHtml(t(`by.${by}`))}</button>`)
+      .join("");
+    el.printers.hidden = inColors();
+    el.picker.hidden = !inColors();
+    el.mode.hidden = inColors();
+  }
+
+  /** The colors to pick from: what's loaded, the rest of the inventory, and any other. */
+  function drawPicker() {
+    const row = (title, spools) => {
+      const colors = colorsOf(spools);
+      if (!colors.length) return "";
+      const dots = colors
+        .map(({ hex, spools: of }) => {
+          const names = of.slice(0, 4).map(spoolName).join("; ");
+          const said = `${colorWord(hex)} ${hex}: ${names}${of.length > 4 ? ` +${of.length - 4}` : ""}`;
+          return `<button type="button" class="rp-dot" data-pick="${hex}" aria-pressed="${view.picks.includes(hex)}" title="${escapeHtml(said)}" aria-label="${escapeHtml(said)}" style="background:${hex}"></button>`;
+        })
+        .join("");
+      return `<div class="rp-dots"><span class="rp-dim">${escapeHtml(title)}</span><div>${dots}</div></div>`;
+    };
+    const spools = loaded ? spoolsAll() : [];
+    const mine = spools.filter((spool) => !view.material || family(spool.material) === view.material);
+    const families = [...new Set(spools.map((spool) => family(spool.material)).filter(Boolean))].toSorted();
+    if (view.material && !families.includes(view.material)) families.push(view.material);
+    const onShelf = new Set((loaded?.shelf ?? []).map((spool) => spool.id));
+    const chips = view.picks
+      .map((hex) => {
+        const word = `${colorWord(hex)} ${hex}`;
+        return `<span class="rp-chip${view.shownIn === hex ? " rp-on" : ""}"><button type="button" data-show="${hex}" aria-pressed="${view.shownIn === hex}" title="${escapeHtml(t("pick.show"))}">${swatch([hex])}${escapeHtml(word)}</button><button type="button" data-drop="${hex}" aria-label="${escapeHtml(t("pick.remove", { color: word }))}">×</button></span>`;
+      })
+      .join("");
+    const several = view.picks.length > 1;
+    const scroll = el.picker.querySelector(".rp-shelf")?.scrollTop ?? 0;
+    el.picker.innerHTML = `
+      <div class="rp-shelf">${row(t("pick.loaded"), mine.filter((spool) => !onShelf.has(spool.id)))}${row(t("pick.shelf"), mine.filter((spool) => onShelf.has(spool.id)))}</div>
+      <div class="rp-bar">
+        <label class="rp-any"><input type="color" data-any value="${(view.shownIn ?? "#2E9D57").toLowerCase()}">${escapeHtml(t("pick.other"))}</label>
+        <select class="rp-field" data-material aria-label="${escapeHtml(t("pick.material"))}"><option value="">${escapeHtml(t("pick.anyMaterial"))}</option>${families.map((name) => `<option${name === view.material ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>
+        ${chips}
+        ${several ? `<select class="rp-field" data-all aria-label="${escapeHtml(t("pick.how"))}"><option value="any"${view.all ? "" : " selected"}>${escapeHtml(t("pick.uses.any"))}</option><option value="all"${view.all ? " selected" : ""}>${escapeHtml(t("pick.uses.all"))}</option></select>` : ""}
+      </div>${several ? `<div class="rp-dim">${escapeHtml(t("pick.hint"))}</div>` : ""}`;
+    const shelf = el.picker.querySelector(".rp-shelf");
+    if (shelf) shelf.scrollTop = scroll;
+  }
 
   function drawPrinters() {
     el.printers.innerHTML = (loaded?.printers ?? [])
@@ -103,15 +165,24 @@ export default async function mount(thingport) {
     if (problems.failed) note(t("error.failed", { count: problems.failed }), true);
     if (progress) note(t("progress", progress));
     if (reading) note(t("missing.progress", reading), false, `<button type="button" class="rp-btn" data-act="stop">${escapeHtml(t("missing.stop"))}</button>`);
-    else if (view.tab === "unknown" && libraryRead && !busy) {
+    else if ((inColors() ? view.colorTab === "none" : view.tab === "unknown") && libraryRead && !busy) {
       const count = library.unread().length;
       if (count) note(t("missing.text", { count }), false, `<button type="button" class="rp-btn" data-act="read">${escapeHtml(t("missing.read"))}</button>`);
     }
     el.notes.innerHTML = notes.join("");
   }
 
-  /** Every model against the picked printers. */
+  /** Every model against the picked colors. */
+  function workColors() {
+    byColors = null;
+    if (!libraryRead || !view.picks.length) return;
+    const how = { all: view.all, material: view.material || null };
+    byColors = library.models().map((model, order) => ({ model, order, result: byColor(model, view.picks, how) }));
+  }
+
+  /** Every model against the picked printers, or colors. */
   function work() {
+    if (inColors()) return workColors();
     if (!loaded || !libraryRead) return;
     const printers = loaded.printers.filter(isOn);
     results = library
@@ -215,7 +286,84 @@ export default async function mount(thingport) {
       .join("");
   }
 
+  const picture = (model) => (model.thumbnail ? `<img src="${escapeHtml(model.thumbnail)}" alt="" loading="lazy">` : "");
+
+  /** What to draw a card's picture as, or null to leave the model's own. */
+  function pictureJob({ model, result }) {
+    if (result.status === "none") {
+      const file = drawable(model.all);
+      return file && { kind: "tint", fileId: file.id, color: view.shownIn, large: false };
+    }
+    if (result.status !== "close") return null;
+    const hit = result.hits.find((one) => one.grade === "close");
+    const file = model.all.find((one) => one.id === result.file.id);
+    if (!file) return null;
+    // One filament: the whole of it changes, so Thingport's own render does.
+    if (result.needs.length === 1) return { kind: "tint", fileId: file.id, color: hit.pick, large: false };
+    return { kind: "draw", modelId: model.id, fileId: file.id, plate: plateWith(result.file.profile, hit.need.color), from: hit.need.color, color: hit.pick, large: file.size > DRAW_BY_ITSELF };
+  }
+
+  function colorCard(entry, i) {
+    const { model, result } = entry;
+    const job = pictureJob(entry);
+    const lines = result.hits.map(
+      ({ pick, need, grade }) =>
+        `<div class="rp-swap"><span class="rp-pair">${swatch([need.color])}${swatch([pick])}</span><span>${escapeHtml(needName(need))} <b class="rp-grade rp-${grade}">${escapeHtml(t(`grade.${grade}`))}</b></span></div>`,
+    );
+    const rest = result.needs.filter((need) => !result.hits.some((hit) => hit.need === need));
+    if (rest.length)
+      lines.push(`<div class="rp-rows"><span class="rp-dim">${escapeHtml(t("color.also"))}</span>${rest.map((need) => `<span title="${escapeHtml(needName(need))}">${swatch(need.color ? [need.color] : [])}</span>`).join("")}</div>`);
+    if (result.file && model.files.length > 1) lines.push(`<div class="rp-dim">${escapeHtml(t("result.profile", { name: result.file.profile.name || result.file.name }))}</div>`);
+    if (job) lines.push(`<div class="rp-dim" data-caption>${escapeHtml(t(job.large ? "color.original" : "color.drawing"))}</div>`);
+    const open = `data-open="${escapeHtml(model.id)}"`;
+    const ask = job?.large ? `<button type="button" class="rp-btn" data-draw="${i}">${escapeHtml(t("color.show"))}</button>` : "";
+    return `<article class="rp-card rp-tall" data-card="${i}"><button type="button" class="rp-pic" ${open} tabindex="-1" aria-hidden="true">${picture(model)}</button><div class="rp-body"><button type="button" class="rp-name" ${open}>${escapeHtml(model.name)}</button>${lines.join("")}${ask}</div></article>`;
+  }
+
+  /** Starts a card's picture, its caption saying which color it's in, or that it's the model's own. */
+  function startPicture(card, entry, asked = false) {
+    const job = pictureJob(entry);
+    if (!job || (job.large && !asked)) return;
+    const caption = card.querySelector("[data-caption]");
+    const say = (key) => caption && (caption.textContent = t(key, { color: `${colorWord(job.color)} (${job.color})` }));
+    if (asked) say("color.drawing");
+    pictures[asked ? "now" : "watch"](card.querySelector(".rp-pic"), { ...job, done: () => say("color.shown"), failed: () => say("color.failed") });
+  }
+
+  let onScreen = [];
+  function drawColors() {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = (byColors ?? []).filter(
+      ({ model, result }) =>
+        words.every((one) => model.name.toLowerCase().includes(one)) && (result.status === "none" ? view.min === 1 : result.needs.length >= view.min),
+    );
+    el.tabs.innerHTML = COLOR_TABS.map((tab) => {
+      const count = byColors ? ` ${found.filter(({ result }) => result.status === tab).length}` : "";
+      return `<button type="button" data-tab="${tab}" aria-pressed="${view.colorTab === tab}">${escapeHtml(t(`tab.color.${tab}`))}${count}</button>`;
+    }).join("");
+    onScreen = [];
+    if (!byColors) {
+      el.list.innerHTML = `<div class="rp-empty">${escapeHtml(t(view.picks.length ? (busy ? "loading" : "empty.none") : "pick.first"))}</div>`;
+      return;
+    }
+    const here = found
+      .filter(({ result }) => result.status === view.colorTab)
+      .toSorted((a, b) => (view.colorTab === "close" ? a.result.delta - b.result.delta : 0) || a.order - b.order);
+    if (!here.length) {
+      el.list.innerHTML = `<div class="rp-empty">${escapeHtml(t(query || view.min > 1 ? "empty.none" : `empty.color.${view.colorTab}`))}</div>`;
+      return;
+    }
+    onScreen = here.slice(0, shown);
+    el.list.innerHTML = `<div class="rp-grid rp-pics">${onScreen.map(colorCard).join("")}</div>${moreButton(here.length - shown)}`;
+    for (const card of el.list.querySelectorAll("[data-card]")) startPicture(card, onScreen[Number(card.dataset.card)]);
+  }
+
+  const moreButton = (rest) =>
+    rest > 0 ? `<div class="rp-more"><button type="button" class="rp-btn" data-act="more">${escapeHtml(t("more", { count: Math.min(rest, SHOWN) }))}</button></div>` : "";
+
   function drawList() {
+    pictures.clear();
+    if (inColors()) return drawColors();
     const found = results ? matching() : [];
     el.tabs.innerHTML = TABS.map((tab) => {
       const count = results ? ` ${found.filter(({ result }) => tabOf(result) === tab).length}` : "";
@@ -230,15 +378,16 @@ export default async function mount(thingport) {
       el.list.innerHTML = `<div class="rp-empty">${escapeHtml(t(query || view.min > 1 ? "empty.none" : `empty.${view.tab}`))}</div>`;
       return;
     }
-    const rest = here.length - shown;
-    el.list.innerHTML = `<div class="rp-grid">${cards(here)}</div>${rest > 0 ? `<div class="rp-more"><button type="button" class="rp-btn" data-act="more">${escapeHtml(t("more", { count: Math.min(rest, SHOWN) }))}</button></div>` : ""}`;
+    el.list.innerHTML = `<div class="rp-grid">${cards(here)}</div>${moreButton(here.length - shown)}`;
   }
 
   function draw() {
     if (closed) return;
     el.refresh.disabled = busy || Boolean(reading);
     el.refresh.textContent = t(busy ? "refreshing" : "refresh");
-    drawPrinters();
+    drawViews();
+    if (inColors()) drawPicker();
+    else drawPrinters();
     drawNotes();
     drawList();
   }
@@ -283,7 +432,7 @@ export default async function mount(thingport) {
     if (busy || reading) return;
     busy = true;
     draw();
-    await Promise.all([readPrinters().then((changed) => changed && !closed && drawPrinters()), readLibrary()]);
+    await Promise.all([readPrinters().then((changed) => changed && !closed && (inColors() ? drawPicker() : drawPrinters())), readLibrary()]);
     busy = false;
     if (closed) return;
     work();
@@ -320,10 +469,36 @@ export default async function mount(thingport) {
   }
   let stopReading = () => {};
 
+  /** Picks a color or lets it go; the last picked is the one models with no color are shown in. */
+  function togglePick(hex) {
+    if (view.picks.includes(hex)) view.picks = view.picks.filter((one) => one !== hex);
+    else view.picks = [...view.picks.slice(-(MAX_PICKS - 1)), hex];
+    view.shownIn = view.picks.includes(hex) ? hex : view.picks.includes(view.shownIn) ? view.shownIn : (view.picks.at(-1) ?? null);
+    shown = SHOWN;
+    work();
+    draw();
+    el.picker.querySelector(`[data-pick="${hex}"]`)?.focus();
+  }
+
+  el.picker.addEventListener("change", (event) => {
+    const { target } = event;
+    if (target.matches("[data-any]")) {
+      const hex = normaliseHex(target.value);
+      if (hex && !view.picks.includes(hex)) togglePick(hex);
+    } else {
+      if (target.matches("[data-all]")) view.all = target.value === "all";
+      else view.material = target.value;
+      shown = SHOWN;
+      work();
+      draw();
+    }
+    saveView();
+  });
+
   root.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
-    const { printer, tab, open, act } = button.dataset;
+    const { printer, tab, open, act, by, pick, show, drop, draw: ask } = button.dataset;
     if (open) return models.open(open);
     if (act === "refresh") return void refresh();
     if (act === "read") return void readMissing();
@@ -332,8 +507,25 @@ export default async function mount(thingport) {
       shown += SHOWN;
       return drawList();
     }
-    if (tab) {
-      view.tab = tab;
+    if (ask) {
+      button.remove();
+      return startPicture(el.list.querySelector(`[data-card="${ask}"]`), onScreen[Number(ask)], true);
+    }
+    if (by) {
+      view.by = by;
+      shown = SHOWN;
+      work();
+      draw();
+      el.by.querySelector(`[data-by="${by}"]`)?.focus();
+    } else if (pick) togglePick(pick);
+    else if (drop) togglePick(drop);
+    else if (show) {
+      view.shownIn = show;
+      drawPicker();
+      drawList();
+      el.picker.querySelector(`[data-show="${show}"]`)?.focus();
+    } else if (tab) {
+      view[inColors() ? "colorTab" : "tab"] = tab;
       shown = SHOWN;
       el.list.scrollTop = 0;
       drawNotes();
@@ -372,5 +564,6 @@ export default async function mount(thingport) {
     closed = true;
     clearInterval(timer);
     document.removeEventListener("visibilitychange", back);
+    pictures.close();
   };
 }

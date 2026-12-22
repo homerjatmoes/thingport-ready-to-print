@@ -37,7 +37,7 @@ function remember(work, limit = 50_000) {
   };
 }
 const distances = remember(colourDistance);
-const distance = (a, b) => distances(`${a}${b}`, a, b);
+export const distance = (a, b) => distances(`${a}${b}`, a, b);
 
 /** The material family a name belongs to ("PLA Matte" and "Silk PLA+" are PLA); an unknown name is its own. */
 export const family = (type) => (typeof type === "string" ? families(type, type) : null);

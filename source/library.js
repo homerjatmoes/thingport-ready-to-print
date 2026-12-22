@@ -203,6 +203,7 @@ export function openLibrary(thingport) {
         name: model.name,
         thumbnail: model.thumbnail,
         files: facts.get(model.id)?.files ?? [],
+        all: model.files.map(({ id, name, size }) => ({ id, name, size })),
       })),
   };
 }

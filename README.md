@@ -1,7 +1,7 @@
 # Ready to print
 
 A [Thingport](https://github.com/TautvydasDerzinskas/Thingport) tool that looks at the filament loaded in all your
-printers and lists the models in your library you can print with it. It reads what's loaded from
+printers and lists the models in your library you can print with it, or finds models by any color you pick. It reads what's loaded from
 [SpoolSwitch](https://github.com/homerjatmoes/spoolswitch) (Spoolman).
 
 ![The One color away tab, with sample models](docs/one-color-away.png)
@@ -33,6 +33,20 @@ SpoolSwitch must have `GET /api/state` and `GET /api/export/spools`. A login in 
 
 Click a printer to leave it out; its spools still count as inventory. Each pair of dots is the color the print wants
 and the color in that slot.
+
+## By color
+
+Pick one or more colors, from the spools you have or any other, and optionally a material:
+
+- **Exact color** and **Close color**: models with at least one filament in it. With several colors picked, choose
+  whether a model has to use any or all of them.
+- **No color**: STLs and other files that name none.
+
+Close and no-color models are shown in your color. A model with no color, or a single one, is Thingport's own gray
+render, tinted. One with several is drawn from its 3MF with only the close filament changed. 3MFs over 20 MB wait for
+**Show in my color**. Very dark colors are drawn slightly lighter so the shape shows.
+
+![Models with a close color, drawn in the picked one](docs/by-color.png)
 
 ## Several plates
 
