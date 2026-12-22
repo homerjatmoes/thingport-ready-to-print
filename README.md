@@ -48,6 +48,15 @@ render, tinted. One with several is drawn from its 3MF with only the close filam
 
 ![Models with a close color, drawn in the picked one](docs/by-color.png)
 
+## Setting colors yourself
+
+Where Thingport has a model's colors wrong, or has none, click **Edit colors** or **Set colors** on its card. Give each
+filament another color and material, by hand or from your spools, add ones that are missing and remove ones it doesn't
+use. This tool then uses yours for matching, plates and pictures, and marks the card **Colors set by you**. **Use
+Thingport's colors** undoes it. The model, its file and Thingport's own page aren't changed.
+
+![Setting a model's colors](docs/set-colors.png)
+
 ## Several plates
 
 Each plate of a 3MF is matched on its own, so plates can go to different printers. Each says which other printers could

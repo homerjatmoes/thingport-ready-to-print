@@ -2,6 +2,8 @@
 // each model with a 3MF is read once on its own and what it needs is kept in the tool's storage; after that only new
 // and changed models are read.
 
+import { applyEdit, EDITS_KEY, readEdits } from "./edits.js";
+
 /** The shape of what's kept: raise it when that changes, and everything is read again. */
 const VERSION = 1;
 const PREFIX = `facts${VERSION}:`;
@@ -65,6 +67,7 @@ export function openLibrary(thingport) {
   const { models, storage } = thingport;
   let facts = new Map();
   let list = [];
+  let edits = null;
 
   async function readKept() {
     facts = new Map();
@@ -115,6 +118,8 @@ export function openLibrary(thingport) {
    */
   async function update({ fresh = false, onProgress = () => {}, stopped = () => false } = {}) {
     if (!facts.size && !fresh) await readKept().catch(() => {});
+    // Not caught: without them, saving one would lose the rest.
+    edits ??= readEdits(await storage.get(EDITS_KEY));
     const next = await readList(stopped);
     if (stopped()) return { failed: 0 };
     list = next;
@@ -147,7 +152,7 @@ export function openLibrary(thingport) {
   const unread = () =>
     list.filter((model) => {
       const kept = facts.get(model.id);
-      return kept && !kept.asked && !hasColors(kept);
+      return kept && !kept.asked && !hasColors(kept) && !model.files.some((file) => edits?.has(file.id));
     });
 
   /**
@@ -192,17 +197,38 @@ export function openLibrary(thingport) {
     return { found, done };
   }
 
+  /** A model's files with what's been set for them, those Thingport names no filaments for included. */
+  function filesOf(model) {
+    const known = new Map((facts.get(model.id)?.files ?? []).map((file) => [file.id, file]));
+    return model.files.flatMap(({ id, name }) => {
+      const file = known.get(id);
+      const edit = edits?.get(id);
+      if (!edit) return file ? [file] : [];
+      return [{ id, name, profile: applyEdit(file?.profile, edit), original: file?.profile ?? null, edited: true, edit }];
+    });
+  }
+
+  /** Keeps the colors set for a file, or with null goes back to Thingport's. */
+  async function setEdit(fileId, edit) {
+    const next = new Map(edits);
+    if (edit) next.set(fileId, edit);
+    else next.delete(fileId);
+    await storage.set(EDITS_KEY, Object.fromEntries(next));
+    edits = next;
+  }
+
   return {
     update,
     unread,
     readMissing,
+    setEdit,
     /** Every model, with the files that say their filaments. Pictures and names come from the list just read. */
     models: () =>
       list.map((model) => ({
         id: model.id,
         name: model.name,
         thumbnail: model.thumbnail,
-        files: facts.get(model.id)?.files ?? [],
+        files: filesOf(model),
         all: model.files.map(({ id, name, size }) => ({ id, name, size })),
       })),
   };

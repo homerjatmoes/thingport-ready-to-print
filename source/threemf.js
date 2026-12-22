@@ -227,11 +227,32 @@ export async function readThreeMf(buffer, plate = null) {
   return { palette, parts };
 }
 
-/** The palette with the color a print names changed to another: every slot of that color, or the nearest one. Null
- *  where no slot is near it, so the picture wouldn't show what it says. */
-export function recolor(palette, from, to, distance) {
-  const near = palette.map((color) => (color ? distance(color, from) : Infinity));
-  const least = Math.min(Infinity, ...near);
-  if (least > 6) return null;
-  return palette.map((color, i) => (near[i] <= Math.max(least, 1) ? to : color));
+/**
+ * The palette with some of a print's colors changed, `changes` pairs of the color it names and the one to draw: every
+ * slot of that color, or the nearest one. A pair no slot is near changes nothing; null where that's all of them.
+ *
+ * A site can name other colors than the file has. So a color no slot is near goes by its place instead: `named` is the
+ * print's colors in order, `used` the slots its shapes are in, and with as many of each, the third is the third.
+ */
+export function recolor(palette, changes, distance, named = [], used = []) {
+  const byPlace = named.length && named.length === used.length ? used.toSorted((a, b) => a - b) : null;
+  const out = [...palette];
+  let hit = false;
+  for (const [from, to] of changes) {
+    const near = palette.map((color) => (color ? distance(color, from) : Infinity));
+    const least = Math.min(Infinity, ...near);
+    if (least > 6) {
+      const slot = byPlace?.[named.indexOf(from)];
+      if (slot !== undefined) {
+        out[slot] = to;
+        hit = true;
+      }
+      continue;
+    }
+    hit = true;
+    near.forEach((delta, i) => {
+      if (delta <= Math.max(least, 1)) out[i] = to;
+    });
+  }
+  return hit ? out : null;
 }

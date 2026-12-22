@@ -98,14 +98,16 @@ export function createPictures(thingport, root) {
     return stage;
   }
 
-  async function draw({ modelId, fileId, plate, from, to }) {
-    const { palette, parts: all } = await readThreeMf(await thingport.models.file(modelId, fileId), plate);
-    const colors = recolor(palette, from, to, distance);
+  async function draw({ modelId, fileId, plate, changes, named, color: to }) {
+    const { palette, parts: all } = await readThreeMf(await thingport.models.file(modelId, fileId));
+    const colors = recolor(palette, changes, distance, named, [...new Set(all.map(({ slot }) => slot))]);
     // Changed, but nothing on this plate is in it: that would be a picture of something else.
     const changed = colors ? all.filter(({ slot }) => colors[slot] === to) : [];
     if (!changed.length) return null;
     // Plates lie far apart: only the first with the color is drawn, or each would be a speck.
-    const first = changed.reduce((least, part) => Math.min(least, part.plate ?? Infinity), Infinity);
+    const first = changed.some((part) => part.plate === plate)
+      ? (plate ?? Infinity)
+      : changed.reduce((least, part) => Math.min(least, part.plate ?? Infinity), Infinity);
     const parts = Number.isFinite(first) ? all.filter((part) => part.plate === first) : all;
     const { THREE, renderer, scene, camera } = await openStage();
     const group = new THREE.Group();
@@ -154,10 +156,10 @@ export function createPictures(thingport, root) {
     let url;
     if (kind === "tint") url = await grayRender(job.fileId);
     else {
-      const key = `drawn:${job.fileId}:${job.plate}:${job.from}:${color}`;
+      const key = `drawn:${job.fileId}:${job.plate}:${job.changes.join()}:${color}`;
       // Scrolled past, or drawn again, before its turn: not worth reading a file for.
       if (!made.has(key) && !(await drawing(async () => el.isConnected))) return;
-      url = await keep(key, () => drawing(() => draw({ ...job, to: color })));
+      url = await keep(key, () => drawing(() => draw(job)));
     }
     if (closed || !el.isConnected || jobs.get(el) !== job) return;
     el.classList.remove("rp-wait");

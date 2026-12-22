@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import zlib from "node:zlib";
+import { applyEdit, changesOf, editFrom, readEdits, rowsOf } from "./edits.js";
 import { byColor, colorsOf, plateWith } from "./bycolor.js";
 import { openZip, paintSlot, readThreeMf, recolor } from "./threemf.js";
 import { distance } from "./match.js";
@@ -285,8 +286,53 @@ test("a file's own color groups", async () => {
   assert.deepEqual(parts.map((part) => part.slot).toSorted(), [0, 1]);
 });
 test("only the named color changes, and one that isn't there changes nothing", () => {
-  assert.deepEqual(recolor([RED, BLACK, null], RED, BLUE, distance), [BLUE, BLACK, null]);
-  assert.equal(recolor([RED, BLACK], GREEN, BLUE, distance), null);
+  assert.deepEqual(recolor([RED, BLACK, null], [[RED, BLUE]], distance), [BLUE, BLACK, null]);
+  assert.equal(recolor([RED, BLACK], [[GREEN, BLUE]], distance), null);
   assert.deepEqual(["4", "8", "0C", "1C", "", null].map(paintSlot), [0, 1, 2, 3, null, null]);
   assert.throws(() => openZip(new ArrayBuffer(40)), /not a 3MF/);
+});
+
+test("a color the file doesn't have goes by its place, where the counts agree", () => {
+  assert.deepEqual(recolor([RED, BLACK, WHITE], [[GREEN, BLUE]], distance, [GREEN, WHITE], [2, 0]), [BLUE, BLACK, WHITE]);
+  assert.equal(recolor([RED, BLACK, WHITE], [[GREEN, BLUE]], distance, [GREEN, WHITE], [0, 1, 2]), null);
+});
+test("two colors can trade places in a picture", () => {
+  assert.deepEqual(recolor([RED, BLUE], [[RED, BLUE], [BLUE, RED]], distance), [BLUE, RED]);
+});
+const wrong = { name: "p", filaments: [f("PLA", RED, 30), f("PLA", BLACK)], plates: [{ index: 1, name: null, filaments: [f("PLA", RED, 30)] }, { index: 2, name: null, filaments: [f("PLA", BLACK)] }] };
+test("setting a color changes it in the profile and on its plates, the rest left alone", () => {
+  const rows = rowsOf(wrong, null);
+  rows[0].color = "#1040d0";
+  const edit = editFrom(wrong, rows);
+  const set = applyEdit(wrong, edit);
+  assert.deepEqual(needsOf(set.filaments).map((n) => [n.color, n.grams, n.was]), [[BLUE, 30, RED], [BLACK, 10, BLACK]]);
+  assert.equal(needsOf(set.plates[0].filaments)[0].color, BLUE);
+  assert.deepEqual(changesOf(edit, wrong), [[RED, BLUE]]);
+  assert.deepEqual(rowsOf(wrong, edit).map((r) => r.color), [BLUE, BLACK]);
+  assert.equal(wrong.filaments[0].color, RED);
+  const p = printer("A", [spool("PLA", BLUE), spool("PLA", BLACK)]);
+  const result = (profile, edited) => evaluate({ files: [{ id: "f", name: "a", profile, edited }] }, { printers: [p], shelf: [] }).status;
+  assert.deepEqual([result(wrong), result(set, true)], ["missing", "ready"]);
+});
+test("filaments can be added and removed; nothing changed is no edit", () => {
+  assert.equal(editFrom(wrong, rowsOf(wrong, null)), null);
+  const edit = editFrom(wrong, [rowsOf(wrong, null)[1], { from: null, type: "PETG", color: GREEN }, { from: null, type: " ", color: null }]);
+  assert.deepEqual(needsOf(applyEdit(wrong, edit).filaments).map((n) => n.color), [BLACK, GREEN]);
+  assert.deepEqual(applyEdit(wrong, edit).plates, []);
+  assert.deepEqual(applyEdit(null, editFrom(null, [{ from: null, type: "PLA", color: RED }])).filaments, [{ type: "PLA", color: RED, grams: null }]);
+  assert.deepEqual(readEdits(JSON.parse(JSON.stringify({ x: edit, y: null }))), new Map([["x", edit]]));
+});
+test("set colors outlast a new window, and a reset brings Thingport's back", async () => {
+  const x = fakeThingport(2);
+  const lib = openLibrary(x.thingport);
+  await lib.update();
+  const own = lib.models()[0].files[0].profile;
+  await lib.setEdit("f0", editFrom(own, [{ ...rowsOf(own, null)[0], color: BLUE }]));
+  await lib.setEdit("f1", editFrom(null, [{ from: null, type: "PLA", color: GREEN }])); // an STL
+  const again = openLibrary(x.thingport);
+  await again.update({ fresh: true });
+  assert.deepEqual(again.models().map((m) => m.files[0].profile.filaments[0].color), [BLUE, GREEN]);
+  assert.equal(again.models()[0].files[0].original.filaments[0].color, RED);
+  await again.setEdit("f0", null);
+  assert.equal(again.models()[0].files[0].profile.filaments[0].color, RED);
 });

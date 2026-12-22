@@ -2,7 +2,9 @@
 
 import { byColor, colorsOf, MAX_PICKS, plateWith } from "./bycolor.js";
 import { nameOf, normaliseHex } from "./colour.js";
-import { evaluate, family, groupParts, hasClose, hasShort, MODES, plateRange } from "./match.js";
+import { openEditor } from "./editor.js";
+import { changesOf, editFrom } from "./edits.js";
+import { evaluate, family, groupParts, hasClose, hasShort, MODES, needsOf, plateRange } from "./match.js";
 import { openLibrary } from "./library.js";
 import { createPictures, drawable, DRAW_BY_ITSELF } from "./pictures.js";
 import { fetchLoaded } from "./spoolswitch.js";
@@ -241,6 +243,14 @@ export default async function mount(thingport) {
     return `<div class="rp-swap">${swatch(spool.colors)}<span>${words.replace("\u0000", () => link)} <b class="rp-grade rp-${grade}">${escapeHtml(gradeWord({ grade }))}</b>${more.map((line) => `<br><span class="rp-dim">${escapeHtml(line)}</span>`).join("")}</span></div>`;
   }
 
+  /** The button that sets a model's colors, and a word where they've been set. */
+  function editLine(model, file) {
+    const target = file ?? model.files[0] ?? drawable(model.all);
+    if (!target) return "";
+    const set = target.edited ? `<span class="rp-edited">${escapeHtml(t("edit.done"))}</span>` : "";
+    return `<div class="rp-rows">${set}<button type="button" class="rp-link" data-edit="${escapeHtml(model.id)}" data-file="${escapeHtml(target.id)}">${escapeHtml(t(file || target.edited ? "edit.open" : "edit.set"))}</button></div>`;
+  }
+
   function card({ model, result }) {
     const { status, parts, swaps, file, needs } = result;
     const printersUsed = [...new Map(parts.map((part) => [part.printer.key, part.printer])).values()];
@@ -269,6 +279,7 @@ export default async function mount(thingport) {
       if (model.files.length > 1) dim(t("result.profile", { name: file.profile.name || file.name }));
       if (result.unsliced && needs.length > 1) dim(t("warn.unsliced"));
     }
+    lines.push(editLine(model, file));
     const open = `data-open="${escapeHtml(model.id)}"`;
     return `<article class="rp-card"><button type="button" class="rp-pic" ${open} tabindex="-1" aria-hidden="true">${model.thumbnail ? `<img src="${escapeHtml(model.thumbnail)}" alt="" loading="lazy">` : ""}</button><div class="rp-body"><button type="button" class="rp-name" ${open}>${escapeHtml(model.name)}</button>${lines.join("")}</div></article>`;
   }
@@ -294,13 +305,18 @@ export default async function mount(thingport) {
       const file = drawable(model.all);
       return file && { kind: "tint", fileId: file.id, color: view.shownIn, large: false };
     }
-    if (result.status !== "close") return null;
-    const hit = result.hits.find((one) => one.grade === "close");
+    const hit = result.status === "close" ? result.hits.find((one) => one.grade === "close") : null;
     const file = model.all.find((one) => one.id === result.file.id);
-    if (!file) return null;
+    // An exact match is shown as it is, unless its colors were set here.
+    if (!file || (!hit && !result.file.edited)) return null;
+    const shown = hit ?? result.hits[0];
+    const color = hit ? hit.pick : shown.need.color;
     // One filament: the whole of it changes, so Thingport's own render does.
-    if (result.needs.length === 1) return { kind: "tint", fileId: file.id, color: hit.pick, large: false };
-    return { kind: "draw", modelId: model.id, fileId: file.id, plate: plateWith(result.file.profile, hit.need.color), from: hit.need.color, color: hit.pick, large: file.size > DRAW_BY_ITSELF };
+    if (result.needs.length === 1) return { kind: "tint", fileId: file.id, color, large: false };
+    const own = result.file.original ?? result.file.profile;
+    const from = shown.need.was ?? shown.need.color;
+    const changes = [...changesOf(result.file.edit, own).filter(([was]) => was !== from), [from, color]];
+    return { kind: "draw", modelId: model.id, fileId: file.id, plate: plateWith(result.file.profile, shown.need.color), changes, named: needsOf(own.filaments).map((need) => need.color), color, large: file.size > DRAW_BY_ITSELF };
   }
 
   function colorCard(entry, i) {
@@ -315,6 +331,7 @@ export default async function mount(thingport) {
       lines.push(`<div class="rp-rows"><span class="rp-dim">${escapeHtml(t("color.also"))}</span>${rest.map((need) => `<span title="${escapeHtml(needName(need))}">${swatch(need.color ? [need.color] : [])}</span>`).join("")}</div>`);
     if (result.file && model.files.length > 1) lines.push(`<div class="rp-dim">${escapeHtml(t("result.profile", { name: result.file.profile.name || result.file.name }))}</div>`);
     if (job) lines.push(`<div class="rp-dim" data-caption>${escapeHtml(t(job.large ? "color.original" : "color.drawing"))}</div>`);
+    lines.push(editLine(model, result.file));
     const open = `data-open="${escapeHtml(model.id)}"`;
     const ask = job?.large ? `<button type="button" class="rp-btn" data-draw="${i}">${escapeHtml(t("color.show"))}</button>` : "";
     return `<article class="rp-card rp-tall" data-card="${i}"><button type="button" class="rp-pic" ${open} tabindex="-1" aria-hidden="true">${picture(model)}</button><div class="rp-body"><button type="button" class="rp-name" ${open}>${escapeHtml(model.name)}</button>${lines.join("")}${ask}</div></article>`;
@@ -495,11 +512,49 @@ export default async function mount(thingport) {
     saveView();
   });
 
+  let closeEditor = null;
+  /** The dialog for one file's colors; what's saved is worked through at once. */
+  function edit(modelId, fileId) {
+    const model = library.models().find((one) => one.id === modelId);
+    if (!model || closeEditor) return;
+    const file = model.files.find((one) => one.id === fileId);
+    const own = file?.edited ? file.original : (file?.profile ?? null);
+    closeEditor = openEditor({
+      host: root.querySelector(".rp"),
+      t,
+      look: { escapeHtml, swatch, colorWord, spoolName },
+      name: model.files.length > 1 && file ? `${model.name} (${own?.name || file.name})` : model.name,
+      profile: own,
+      edit: file?.edit ?? null,
+      spools: loaded ? spoolsAll() : [],
+      onSave: async (rows) => {
+        try {
+          await library.setEdit(fileId, rows && editFrom(own, rows));
+        } catch (error) {
+          thingport.ui.toast(t("edit.failed", { error: error?.message || String(error) }), "error");
+          return false;
+        }
+        if (!closed) {
+          const top = el.list.scrollTop;
+          work();
+          draw();
+          el.list.scrollTop = top;
+        }
+        return true;
+      },
+      onClose: () => {
+        closeEditor = null;
+        root.querySelector(`[data-edit="${CSS.escape(modelId)}"]`)?.focus();
+      },
+    });
+  }
+
   root.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
-    const { printer, tab, open, act, by, pick, show, drop, draw: ask } = button.dataset;
+    const { printer, tab, open, act, by, pick, show, drop, draw: ask, edit: editing, file } = button.dataset;
     if (open) return models.open(open);
+    if (editing) return edit(editing, file);
     if (act === "refresh") return void refresh();
     if (act === "read") return void readMissing();
     if (act === "stop") return stopReading();

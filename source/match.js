@@ -60,7 +60,7 @@ export function needsOf(filaments) {
     const key = `${family(type) ?? "?"}|${color ?? "?"}`;
     const grams = gramsOf(filament.grams);
     const had = needs.get(key);
-    if (!had) needs.set(key, { key, type, color, grams });
+    if (!had) needs.set(key, { key, type, color, grams, ...(filament.was !== undefined && { was: filament.was }) });
     else had.grams = had.grams === null || grams === null ? null : had.grams + grams;
   }
   return [...needs.values()];
@@ -366,7 +366,7 @@ export function evaluate(model, { printers, shelf, mode = "close", inventory = p
       file,
       needs,
       // The project's own list has no weights: it can name filaments that are set up but not used.
-      unsliced: needs.every((need) => need.grams === null),
+      unsliced: !file.edited && needs.every((need) => need.grams === null),
       // Several plates, but not which filaments each takes: they can't be placed one by one.
       blindPlates: !plates && (file.profile.plates?.length ?? 0) > 1 ? file.profile.plates.length : 0,
     };
