@@ -8,6 +8,12 @@ import { normaliseHex } from "./colour.js";
 export const SPOOLSWITCH_URLS = [] /* set by the installer */;
 export const URL_KEY = "spoolswitch.url";
 
+/** How solid a "#RRGGBBAA" is, 0 to 1; 1 for one that doesn't say. */
+const opacityOf = (hex) => {
+  const alpha = String(hex).trim().match(/^#?[0-9a-f]{6}([0-9a-f]{2})$/i)?.[1];
+  return alpha ? Number.parseInt(alpha, 16) / 255 : 1;
+};
+
 const text = (value) => (typeof value === "string" ? value.trim() : "");
 
 /** SpoolSwitch's two answers as printers with their slots, and the spools that are in none. */
@@ -23,6 +29,7 @@ export function readLoaded(state, exported) {
       material: text(spool.material),
       name: text(spool.name),
       colors: (Array.isArray(spool.colors) ? spool.colors : []).map((c) => normaliseHex(String(c))).filter(Boolean),
+      opacity: spool.colors?.length === 1 ? opacityOf(spool.colors[0]) : 1,
       gradient: spool.color_direction === "longitudinal",
       grams: Number.isFinite(spool.remaining_g) ? Math.max(0, Math.round(spool.remaining_g)) : null,
       location: text(spool.location),

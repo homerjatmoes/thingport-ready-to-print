@@ -12,6 +12,7 @@
   "color.shown": "Shown in {color}",
   "edit.add": "Add a filament",
   "edit.cancel": "Cancel",
+  "edit.clear": "Clear",
   "edit.color": "Color of filament {n}",
   "edit.done": "Colors set by you",
   "edit.failed": "Couldn't save the colors: {error}",

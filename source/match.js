@@ -56,15 +56,21 @@ export function needsOf(filaments) {
   for (const filament of filaments ?? []) {
     const type = typeof filament?.type === "string" && filament.type.trim() ? filament.type.trim() : null;
     const color = normaliseHex(filament?.color);
-    if (!type && !color) continue;
-    const key = `${family(type) ?? "?"}|${color ?? "?"}`;
+    // Only ever set by hand: a print file can't say a filament is clear.
+    const clear = filament?.clear === true;
+    if (!type && !color && !clear) continue;
+    const key = `${family(type) ?? "?"}|${clear ? "clear" : (color ?? "?")}`;
     const grams = gramsOf(filament.grams);
     const had = needs.get(key);
-    if (!had) needs.set(key, { key, type, color, grams, ...(filament.was !== undefined && { was: filament.was }) });
+    if (!had) needs.set(key, { key, type, color: clear ? null : color, grams, ...(clear && { clear }), ...(filament.was !== undefined && { was: filament.was }) });
     else had.grams = had.grams === null || grams === null ? null : had.grams + grams;
   }
   return [...needs.values()];
 }
+
+/** Below this a spool is see-through: clear at 0, tinted above. */
+export const OPAQUE = 0.95;
+export const isClear = (spool) => (spool.opacity ?? 1) < OPAQUE;
 
 /**
  * How well a spool stands in for a need, or null when it can't: `grade` "same", "close" or "any", and `delta` how far
@@ -76,9 +82,15 @@ export function grade(need, spool, mode = "close") {
   if (need.type && family(need.type) !== family(spool.material)) return null;
   const colors = spool.colors.filter(isHex);
   const delta = need.color && colors.length ? Math.min(...colors.map((c) => distance(need.color, c))) : null;
-  if (mode === "any") return { grade: "any", delta: delta ?? 100 };
+  // A see-through spool is none of the solid colors, though clear is kept as white.
+  if (mode === "any") return { grade: "any", delta: isClear(spool) !== Boolean(need.clear) ? 100 : (delta ?? 100) };
+  if (need.clear) {
+    if (!isClear(spool)) return null;
+    // Clear is what's asked for; a tinted one is near it.
+    return spool.opacity <= 0.3 ? { grade: "same", delta: spool.opacity * 5 } : mode === "close" ? { grade: "close", delta: 10 } : null;
+  }
   if (!need.color) return { grade: "same", delta: 0 };
-  if (delta === null || colors.length > 1) return null;
+  if (delta === null || colors.length > 1 || isClear(spool)) return null;
   if (delta <= SAME) return { grade: "same", delta };
   if (delta <= CLOSE && mode === "close") return { grade: "close", delta };
   return null;

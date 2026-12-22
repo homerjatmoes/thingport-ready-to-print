@@ -21,9 +21,9 @@ export function rowsOf(profile, edit) {
     .filter((need) => !removed.has(need.key))
     .map((need) => {
       const swap = edit?.swaps?.[need.key];
-      return { from: need, type: swap ? swap.type : need.type, color: swap ? swap.color : need.color };
+      return { from: need, type: swap ? swap.type : need.type, color: swap ? swap.color : need.color, clear: swap?.clear === true };
     });
-  return [...rows, ...(edit?.added ?? []).map(({ type, color }) => ({ from: null, type, color }))];
+  return [...rows, ...(edit?.added ?? []).map(({ type, color, clear }) => ({ from: null, type, color, clear: clear === true }))];
 }
 
 /** The edit the editor's rows make, or null where they're what Thingport has. */
@@ -32,13 +32,15 @@ export function editFrom(profile, rows) {
   const kept = new Set();
   const added = [];
   for (const row of rows) {
-    const [type, color] = [cleanType(row.type), normaliseHex(row.color)];
+    const clear = row.clear === true;
+    const [type, color] = [cleanType(row.type), clear ? null : normaliseHex(row.color)];
+    const set = { type, color, ...(clear && { clear }) };
     if (!row.from) {
-      if (type || color) added.push({ type, color });
+      if (type || color || clear) added.push(set);
       continue;
     }
     kept.add(row.from.key);
-    if (type !== row.from.type || color !== row.from.color) swaps[row.from.key] = { type, color };
+    if (clear || type !== row.from.type || color !== row.from.color) swaps[row.from.key] = set;
   }
   const removed = needsOf(profile?.filaments)
     .map((need) => need.key)
@@ -77,11 +79,11 @@ export function readEdits(stored) {
   const edits = new Map();
   for (const [id, edit] of Object.entries(stored && typeof stored === "object" ? stored : {})) {
     if (!edit || typeof edit !== "object") continue;
-    const pair = (one) => ({ type: cleanType(one?.type), color: normaliseHex(one?.color) });
+    const pair = (one) => ({ type: cleanType(one?.type), color: normaliseHex(one?.color), ...(one?.clear === true && { clear: true }) });
     edits.set(id, {
       swaps: Object.fromEntries(Object.entries(edit.swaps ?? {}).map(([key, one]) => [key, pair(one)])),
       removed: (Array.isArray(edit.removed) ? edit.removed : []).filter((key) => typeof key === "string"),
-      added: (Array.isArray(edit.added) ? edit.added : []).map(pair).filter((one) => one.type || one.color),
+      added: (Array.isArray(edit.added) ? edit.added : []).map(pair).filter((one) => one.type || one.color || one.clear),
     });
   }
   return edits;

@@ -206,15 +206,21 @@ export function needsOf(filaments) {
   for (const filament of filaments ?? []) {
     const type = typeof filament?.type === "string" && filament.type.trim() ? filament.type.trim() : null;
     const color = normaliseHex(filament?.color);
-    if (!type && !color) continue;
-    const key = `${family(type) ?? "?"}|${color ?? "?"}`;
+    // Only ever set by hand: a print file can't say a filament is clear.
+    const clear = filament?.clear === true;
+    if (!type && !color && !clear) continue;
+    const key = `${family(type) ?? "?"}|${clear ? "clear" : (color ?? "?")}`;
     const grams = gramsOf(filament.grams);
     const had = needs.get(key);
-    if (!had) needs.set(key, { key, type, color, grams, ...(filament.was !== undefined && { was: filament.was }) });
+    if (!had) needs.set(key, { key, type, color: clear ? null : color, grams, ...(clear && { clear }), ...(filament.was !== undefined && { was: filament.was }) });
     else had.grams = had.grams === null || grams === null ? null : had.grams + grams;
   }
   return [...needs.values()];
 }
+
+/** Below this a spool is see-through: clear at 0, tinted above. */
+export const OPAQUE = 0.95;
+export const isClear = (spool) => (spool.opacity ?? 1) < OPAQUE;
 
 /**
  * How well a spool stands in for a need, or null when it can't: `grade` "same", "close" or "any", and `delta` how far
@@ -226,9 +232,15 @@ export function grade(need, spool, mode = "close") {
   if (need.type && family(need.type) !== family(spool.material)) return null;
   const colors = spool.colors.filter(isHex);
   const delta = need.color && colors.length ? Math.min(...colors.map((c) => distance(need.color, c))) : null;
-  if (mode === "any") return { grade: "any", delta: delta ?? 100 };
+  // A see-through spool is none of the solid colors, though clear is kept as white.
+  if (mode === "any") return { grade: "any", delta: isClear(spool) !== Boolean(need.clear) ? 100 : (delta ?? 100) };
+  if (need.clear) {
+    if (!isClear(spool)) return null;
+    // Clear is what's asked for; a tinted one is near it.
+    return spool.opacity <= 0.3 ? { grade: "same", delta: spool.opacity * 5 } : mode === "close" ? { grade: "close", delta: 10 } : null;
+  }
   if (!need.color) return { grade: "same", delta: 0 };
-  if (delta === null || colors.length > 1) return null;
+  if (delta === null || colors.length > 1 || isClear(spool)) return null;
   if (delta <= SAME) return { grade: "same", delta };
   if (delta <= CLOSE && mode === "close") return { grade: "close", delta };
   return null;
@@ -565,6 +577,12 @@ export function plateRange(plates) {
 export const SPOOLSWITCH_URLS = [] /* set by the installer */;
 export const URL_KEY = "spoolswitch.url";
 
+/** How solid a "#RRGGBBAA" is, 0 to 1; 1 for one that doesn't say. */
+const opacityOf = (hex) => {
+  const alpha = String(hex).trim().match(/^#?[0-9a-f]{6}([0-9a-f]{2})$/i)?.[1];
+  return alpha ? Number.parseInt(alpha, 16) / 255 : 1;
+};
+
 const text = (value) => (typeof value === "string" ? value.trim() : "");
 
 /** SpoolSwitch's two answers as printers with their slots, and the spools that are in none. */
@@ -580,6 +598,7 @@ export function readLoaded(state, exported) {
       material: text(spool.material),
       name: text(spool.name),
       colors: (Array.isArray(spool.colors) ? spool.colors : []).map((c) => normaliseHex(String(c))).filter(Boolean),
+      opacity: spool.colors?.length === 1 ? opacityOf(spool.colors[0]) : 1,
       gradient: spool.color_direction === "longitudinal",
       grams: Number.isFinite(spool.remaining_g) ? Math.max(0, Math.round(spool.remaining_g)) : null,
       location: text(spool.location),
@@ -655,9 +674,9 @@ export function rowsOf(profile, edit) {
     .filter((need) => !removed.has(need.key))
     .map((need) => {
       const swap = edit?.swaps?.[need.key];
-      return { from: need, type: swap ? swap.type : need.type, color: swap ? swap.color : need.color };
+      return { from: need, type: swap ? swap.type : need.type, color: swap ? swap.color : need.color, clear: swap?.clear === true };
     });
-  return [...rows, ...(edit?.added ?? []).map(({ type, color }) => ({ from: null, type, color }))];
+  return [...rows, ...(edit?.added ?? []).map(({ type, color, clear }) => ({ from: null, type, color, clear: clear === true }))];
 }
 
 /** The edit the editor's rows make, or null where they're what Thingport has. */
@@ -666,13 +685,15 @@ export function editFrom(profile, rows) {
   const kept = new Set();
   const added = [];
   for (const row of rows) {
-    const [type, color] = [cleanType(row.type), normaliseHex(row.color)];
+    const clear = row.clear === true;
+    const [type, color] = [cleanType(row.type), clear ? null : normaliseHex(row.color)];
+    const set = { type, color, ...(clear && { clear }) };
     if (!row.from) {
-      if (type || color) added.push({ type, color });
+      if (type || color || clear) added.push(set);
       continue;
     }
     kept.add(row.from.key);
-    if (type !== row.from.type || color !== row.from.color) swaps[row.from.key] = { type, color };
+    if (clear || type !== row.from.type || color !== row.from.color) swaps[row.from.key] = set;
   }
   const removed = needsOf(profile?.filaments)
     .map((need) => need.key)
@@ -711,11 +732,11 @@ export function readEdits(stored) {
   const edits = new Map();
   for (const [id, edit] of Object.entries(stored && typeof stored === "object" ? stored : {})) {
     if (!edit || typeof edit !== "object") continue;
-    const pair = (one) => ({ type: cleanType(one?.type), color: normaliseHex(one?.color) });
+    const pair = (one) => ({ type: cleanType(one?.type), color: normaliseHex(one?.color), ...(one?.clear === true && { clear: true }) });
     edits.set(id, {
       swaps: Object.fromEntries(Object.entries(edit.swaps ?? {}).map(([key, one]) => [key, pair(one)])),
       removed: (Array.isArray(edit.removed) ? edit.removed : []).filter((key) => typeof key === "string"),
-      added: (Array.isArray(edit.added) ? edit.added : []).map(pair).filter((one) => one.type || one.color),
+      added: (Array.isArray(edit.added) ? edit.added : []).map(pair).filter((one) => one.type || one.color || one.clear),
     });
   }
   return edits;
@@ -978,10 +999,11 @@ export function inHueOrder(a, b) {
   return p[0] - q[0] || p[1] - q[1] || (p[2] ?? 0) - (q[2] ?? 0);
 }
 
-/** The colors of these spools, each once with the spools that have it. A dual-color spool is under each of its own. */
+/** The colors of these spools, each once with the spools that have it. A dual-color spool is under each of its own; a
+ *  see-through one is no solid color, so it's under none. */
 export function colorsOf(spools) {
   const found = new Map();
-  for (const spool of spools) for (const hex of spool.colors) found.set(hex, [...(found.get(hex) ?? []), spool]);
+  for (const spool of spools) if (!isClear(spool)) for (const hex of spool.colors) found.set(hex, [...(found.get(hex) ?? []), spool]);
   return [...found].map(([hex, of]) => ({ hex, spools: of })).toSorted((a, b) => inHueOrder(a.hex, b.hex));
 }
 
@@ -1547,6 +1569,10 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
       return `<button type="button" class="rp-dot" data-use="${hex}" data-type="${escapeHtml(of[0].material)}" title="${escapeHtml(said)}" aria-label="${escapeHtml(said)}" style="background:${hex}"></button>`;
     })
     .join("");
+  // One button for all of them: a print asks for clear, not for whose.
+  const clears = spools.filter(isClear);
+  const clearSaid = escapeHtml([t("edit.clear"), clears.slice(0, 4).map(spoolName).join("; ")].filter(Boolean).join(": "));
+  const clearDot = `<button type="button" class="rp-dot rp-clear" data-clear data-type="${escapeHtml(clears[0]?.material ?? "")}" title="${clearSaid}" aria-label="${clearSaid}"></button>`;
 
   function draw() {
     const lines = rows
@@ -1556,7 +1582,7 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
         return `<div class="rp-row${i === active ? " rp-on" : ""}" data-row="${i}">
           <span class="rp-was" title="${escapeHtml(title)}">${was}</span>
           <input type="color" data-color="${i}" value="${(row.color ?? "#FFFFFF").toLowerCase()}" aria-label="${escapeHtml(t("edit.color", { n: i + 1 }))}">
-          <input class="rp-field rp-hex" data-hex="${i}" value="${escapeHtml(row.color ?? "")}" maxlength="7" placeholder="${escapeHtml(t("edit.noColor"))}" aria-label="${escapeHtml(t("edit.hex", { n: i + 1 }))}">
+          <input class="rp-field rp-hex" data-hex="${i}" value="${escapeHtml(row.clear ? t("edit.clear") : (row.color ?? ""))}" maxlength="20" placeholder="${escapeHtml(t("edit.noColor"))}" aria-label="${escapeHtml(t("edit.hex", { n: i + 1 }))}">
           <input class="rp-field rp-type" data-material="${i}" value="${escapeHtml(row.type ?? "")}" maxlength="60" list="rp-types" placeholder="${escapeHtml(t("edit.material"))}" aria-label="${escapeHtml(t("edit.materialOf", { n: i + 1 }))}">
           <button type="button" class="rp-x" data-remove="${i}" aria-label="${escapeHtml(t("edit.remove", { n: i + 1 }))}" title="${escapeHtml(t("edit.remove", { n: i + 1 }))}">×</button>
         </div>`;
@@ -1568,7 +1594,7 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
       <div class="rp-lines">${lines}</div>
       <datalist id="rp-types">${TYPES.map((type) => `<option value="${type}"></option>`).join("")}</datalist>
       <button type="button" class="rp-btn" data-do="add"${rows.length >= MAX_ROWS ? " disabled" : ""}>${escapeHtml(t("edit.add"))}</button>
-      ${dots ? `<div class="rp-dim">${escapeHtml(t("edit.inventory", { n: active + 1 }))}</div><div class="rp-use">${dots}</div>` : ""}
+      <div class="rp-dim">${escapeHtml(t("edit.inventory", { n: active + 1 }))}</div><div class="rp-use">${clearDot}${dots}</div>
       <div class="rp-bar rp-end">${edit ? `<button type="button" class="rp-btn" data-do="reset">${escapeHtml(t("edit.reset"))}</button>` : ""}<span style="flex:1"></span><button type="button" class="rp-btn" data-do="cancel">${escapeHtml(t("edit.cancel"))}</button><button type="button" class="rp-btn rp-main" data-do="save">${escapeHtml(t("edit.save"))}</button></div>
     </div>`;
   }
@@ -1598,12 +1624,14 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
     const { color, hex, material } = event.target.dataset;
     if (color !== undefined) {
       rows[color].color = normaliseHex(event.target.value);
+      rows[color].clear = false;
       box.querySelector(`[data-hex="${color}"]`).value = rows[color].color;
     } else if (hex !== undefined) {
       const typed = event.target.value.trim();
       const read = normaliseHex(typed);
-      event.target.setAttribute("aria-invalid", String(typed !== "" && !read));
-      if (read || !typed) rows[hex].color = read;
+      const clear = typed.toLowerCase() === t("edit.clear").toLowerCase();
+      event.target.setAttribute("aria-invalid", String(typed !== "" && !read && !clear));
+      if (read || !typed || clear) Object.assign(rows[hex], { color: read, clear });
       if (read) box.querySelector(`[data-color="${hex}"]`).value = read.toLowerCase();
     } else if (material !== undefined) rows[material].type = event.target.value;
   });
@@ -1613,7 +1641,12 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
     const button = event.target.closest("button");
     if (!button) return;
     const { do: act, remove, use, type } = button.dataset;
-    if (use) {
+    if (button.matches("[data-clear]")) {
+      Object.assign(rows[active], { color: null, clear: true, type: type || rows[active].type });
+      draw();
+      box.querySelector("[data-clear]")?.focus();
+    } else if (use) {
+      rows[active].clear = false;
       rows[active].color = use;
       rows[active].type = type || rows[active].type;
       draw();
@@ -1666,6 +1699,16 @@ const escapeHtml = (text) =>
   String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // Only checked "#RRGGBB" colors reach a style: colour.js made every one.
+/** A spool's swatch: its colors, or the one it has over a checkerboard where it's see-through. */
+function spoolSwatch(spool, size = "") {
+  if (!isClear(spool)) return swatch(spool.colors, size, spool.gradient);
+  const tint = `color-mix(in srgb, ${spool.colors[0]} ${Math.round(spool.opacity * 100)}%, transparent)`;
+  return `<span class="rp-sw rp-clear ${size}" style="--rp-tint-over:${tint}" aria-hidden="true"></span>`;
+}
+/** A needed filament's. */
+const needSwatch = (need) =>
+  need.clear ? '<span class="rp-sw rp-clear" aria-hidden="true"></span>' : swatch(need.color ? [need.color] : []);
+
 function swatch(colors, size = "", gradient = false) {
   if (!colors.length) return `<span class="rp-sw rp-what ${size}" aria-hidden="true"></span>`;
   const step = 100 / colors.length;
@@ -1676,7 +1719,7 @@ function swatch(colors, size = "", gradient = false) {
 
 const COLOR_WORDS = { lightGrey: "light gray", grey: "gray", darkGrey: "dark gray", cyan: "sky blue" };
 const colorWord = (hex) => COLOR_WORDS[nameOf(hex)] ?? nameOf(hex);
-const needName = (need) => [need.type, need.color && `${colorWord(need.color)} (${need.color})`].filter(Boolean).join(" ");
+const needName = (need) => [need.type, need.clear && "clear", need.color && `${colorWord(need.color)} (${need.color})`].filter(Boolean).join(" ");
 const spoolName = (spool) => `${[spool.brand, spool.name || spool.material].filter(Boolean).join(" ")} (#${spool.id})`;
 
 export default async function mount(thingport) {
@@ -1794,7 +1837,7 @@ export default async function mount(thingport) {
             } else if (spool) {
               const facts = [spoolName(spool), spool.material, spool.grams !== null && `${spool.grams} g`, !spool.colors.length && t("slot.noColor")];
               title = `${slot.label}: ${facts.filter(Boolean).join(" · ")}`;
-              mark = swatch(spool.colors, "rp-l", spool.gradient);
+              mark = spoolSwatch(spool, "rp-l");
               word = spool.material;
             }
             return `<span class="rp-slot" title="${escapeHtml(title)}">${mark}<span>${escapeHtml(slot.label)} ${escapeHtml(word)}</span></span>`;
@@ -1814,7 +1857,7 @@ export default async function mount(thingport) {
     const plain = loaded ? undercolored(spoolsAll()).filter((spool) => !view.hushed.includes(spool.id)) : [];
     if (plain.length)
       notes.push(
-        `<div class="rp-note"><details><summary>${escapeHtml(t(plain.length === 1 ? "several.one" : "several.many", { count: plain.length }))}</summary><div class="rp-dim">${escapeHtml(t("several.fix"))}</div><ul>${plain.map((spool) => `<li>${swatch(spool.colors)} ${escapeHtml(spoolName(spool))}${spool.location ? ` · ${escapeHtml(spool.location)}` : ""}</li>`).join("")}</ul></details><button type="button" class="rp-btn" data-act="hush">${escapeHtml(t("several.hide"))}</button></div>`,
+        `<div class="rp-note"><details><summary>${escapeHtml(t(plain.length === 1 ? "several.one" : "several.many", { count: plain.length }))}</summary><div class="rp-dim">${escapeHtml(t("several.fix"))}</div><ul>${plain.map((spool) => `<li>${spoolSwatch(spool)} ${escapeHtml(spoolName(spool))}${spool.location ? ` · ${escapeHtml(spool.location)}` : ""}</li>`).join("")}</ul></details><button type="button" class="rp-btn" data-act="hush">${escapeHtml(t("several.hide"))}</button></div>`,
       );
     if (progress) note(t("progress", progress));
     if (reading) note(t("missing.progress", reading), false, `<button type="button" class="rp-btn" data-act="stop">${escapeHtml(t("missing.stop"))}</button>`);
@@ -1872,18 +1915,18 @@ export default async function mount(thingport) {
   }
 
   function row({ need, pick }) {
-    const wanted = swatch(need.color ? [need.color] : []);
+    const wanted = needSwatch(need);
     if (!pick) return `<li title="${escapeHtml(needName(need))}">${wanted}–</li>`;
     const { slot, loading } = pick;
     const said = `${needName(need)} → ${slot.label}: ${spoolName(slot.spool)}`;
-    return `<li title="${escapeHtml(said)}"><span class="rp-pair">${wanted}${swatch(slot.spool.colors, "", slot.spool.gradient)}</span>${escapeHtml(slot.label)}${loading ? ` <i>${escapeHtml(t("row.load"))}</i>` : ""}</li>`;
+    return `<li title="${escapeHtml(said)}"><span class="rp-pair">${wanted}${spoolSwatch(slot.spool)}</span>${escapeHtml(slot.label)}${loading ? ` <i>${escapeHtml(t("row.load"))}</i>` : ""}</li>`;
   }
 
   const placeOf = ({ spool, inSlot }) => (inSlot ? `${inSlot.printer.name} ${inSlot.slot.label}` : spool.location);
   const gradeWord = (found) => t(`grade.${found.grade}`);
 
   function swapLine({ need, spool, inSlot, grade, printer, slot, others, after }, several) {
-    if (!spool) return `<div class="rp-swap">${swatch(need.color ? [need.color] : [])}<span>${escapeHtml(t("swap.none", { need: needName(need) }))}</span></div>`;
+    if (!spool) return `<div class="rp-swap">${needSwatch(need)}<span>${escapeHtml(t("swap.none", { need: needName(need) }))}</span></div>`;
     const from = placeOf({ spool, inSlot });
     const label = several ? `${printer.name} ${slot.label}` : slot.label;
     const words = escapeHtml(t(from ? "swap.load.from" : "swap.load", { spool: spoolName(spool), from, slot: "\u0000" }));
@@ -1893,7 +1936,7 @@ export default async function mount(thingport) {
       after.length && t("swap.after", { plates: plateRange(after) }),
       others.length && t("swap.or", { names: others.map((o) => `${spoolName(o.spool)}${placeOf(o) ? `, ${placeOf(o)}` : ""} (${gradeWord(o)})`).join("; ") }),
     ].filter(Boolean);
-    return `<div class="rp-swap">${swatch(spool.colors, "", spool.gradient)}<span>${words.replace("\u0000", () => link)} <b class="rp-grade rp-${grade}">${escapeHtml(gradeWord({ grade }))}</b>${more.map((line) => `<br><span class="rp-dim">${escapeHtml(line)}</span>`).join("")}</span></div>`;
+    return `<div class="rp-swap">${spoolSwatch(spool)}<span>${words.replace("\u0000", () => link)} <b class="rp-grade rp-${grade}">${escapeHtml(gradeWord({ grade }))}</b>${more.map((line) => `<br><span class="rp-dim">${escapeHtml(line)}</span>`).join("")}</span></div>`;
   }
 
   /** The button that sets a model's colors, and a word where they've been set. */
@@ -1981,7 +2024,7 @@ export default async function mount(thingport) {
     );
     const rest = result.needs.filter((need) => !result.hits.some((hit) => hit.need === need));
     if (rest.length)
-      lines.push(`<div class="rp-rows"><span class="rp-dim">${escapeHtml(t("color.also"))}</span>${rest.map((need) => `<span title="${escapeHtml(needName(need))}">${swatch(need.color ? [need.color] : [])}</span>`).join("")}</div>`);
+      lines.push(`<div class="rp-rows"><span class="rp-dim">${escapeHtml(t("color.also"))}</span>${rest.map((need) => `<span title="${escapeHtml(needName(need))}">${needSwatch(need)}</span>`).join("")}</div>`);
     if (result.file && model.files.length > 1) lines.push(`<div class="rp-dim">${escapeHtml(t("result.profile", { name: result.file.profile.name || result.file.name }))}</div>`);
     if (job) lines.push(`<div class="rp-dim" data-caption>${escapeHtml(t(job.large ? "color.original" : "color.drawing"))}</div>`);
     lines.push(editLine(model, result.file));

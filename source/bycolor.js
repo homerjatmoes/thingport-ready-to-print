@@ -2,7 +2,7 @@
 // Plain data in, plain data out: tested in test.mjs.
 
 import { hexToLab } from "./colour.js";
-import { CLOSE, distance, family, needsOf, SAME } from "./match.js";
+import { CLOSE, distance, family, isClear, needsOf, SAME } from "./match.js";
 
 /** The most colors picked at once. */
 export const MAX_PICKS = 8;
@@ -18,10 +18,11 @@ export function inHueOrder(a, b) {
   return p[0] - q[0] || p[1] - q[1] || (p[2] ?? 0) - (q[2] ?? 0);
 }
 
-/** The colors of these spools, each once with the spools that have it. A dual-color spool is under each of its own. */
+/** The colors of these spools, each once with the spools that have it. A dual-color spool is under each of its own; a
+ *  see-through one is no solid color, so it's under none. */
 export function colorsOf(spools) {
   const found = new Map();
-  for (const spool of spools) for (const hex of spool.colors) found.set(hex, [...(found.get(hex) ?? []), spool]);
+  for (const spool of spools) if (!isClear(spool)) for (const hex of spool.colors) found.set(hex, [...(found.get(hex) ?? []), spool]);
   return [...found].map(([hex, of]) => ({ hex, spools: of })).toSorted((a, b) => inHueOrder(a.hex, b.hex));
 }
 

@@ -344,3 +344,20 @@ test("spools named for several colors that have one are found, plain ones left a
   assert.deepEqual(undercolored([...yes, ...no]).map((s) => s.name), yes.map((s) => s.name));
   assert.deepEqual(undercolored([named("Rainbow", [RED, BLUE])]), []);
 });
+
+test("clear filament is never white, and is matched where a print is set to clear", () => {
+  const { shelf: [clear, tint, white] } = readLoaded({ printers: [] }, { source: "spoolswitch", spools: ["#FFFFFF00", "#00AEEF80", "#FFFFFFFF"].map((c, i) => ({ id: 900 + i, material: "PETG", name: "x", brand: "", colors: [c], remaining_g: 500, location: "" })) });
+  const need = needsOf([f("PETG", WHITE)])[0], wants = needsOf([{ type: "PETG", color: null, clear: true, grams: 1 }])[0];
+  assert.deepEqual([clear, tint, white].map((s) => grade(need, s)?.grade ?? null), [null, null, "same"]);
+  assert.deepEqual([clear, tint, white].map((s) => grade(wants, s)?.grade ?? null), ["same", "close", null]);
+  assert.deepEqual([clear, tint, white].map((s) => grade(need, s, "any").grade), ["any", "any", "any"]);
+  assert.ok(grade(need, clear, "any").delta > grade(need, white, "any").delta);
+  assert.deepEqual(colorsOf([clear, tint, white]).map((c) => c.hex), [WHITE]);
+  const own = { name: "p", filaments: [f("PETG", WHITE, 5)], plates: [] };
+  const edit = editFrom(own, [{ ...rowsOf(own, null)[0], clear: true }]);
+  assert.deepEqual(readEdits(JSON.parse(JSON.stringify({ a: edit }))).get("a"), edit);
+  assert.equal(rowsOf(own, edit)[0].clear, true);
+  const p = printer("A", [white, clear]);
+  const run = (profile) => evaluate({ files: [{ id: "f", name: "a", profile }] }, { printers: [p], shelf: [] }).parts[0].rows[0].pick.slot.label;
+  assert.deepEqual([run(own), run(applyEdit(own, edit))], ["1", "2"]);
+});
