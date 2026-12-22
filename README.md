@@ -42,6 +42,9 @@ Pick one or more colors, from the spools you have or any other, and optionally a
   whether a model has to use any or all of them.
 - **No color**: STLs and other files that name none.
 
+Clear, tinted, dual-color and gradient spools are there to pick too. They match models you've set to them in **Edit
+colors**, and show every no-color model as it would look, a gradient running up it.
+
 Close and no-color models are shown in your color. A model with no color, or a single one, is Thingport's own gray
 render, tinted. One with several is drawn from its 3MF with only the close filament changed. 3MFs over 20 MB wait for
 **Show in my color**. Very dark colors are drawn slightly lighter so the shape shows.
@@ -69,7 +72,8 @@ which is usually a sliced one; the card says so when it doesn't.
 - The material family must be the same (PLA Matte and PLA Silk both count as PLA).
 - Colors use CIEDE2000: up to 6 is exact, up to 15 is close, as in Thingport's Filament shelf.
 - Every filament gets its own slot. Two spools claiming one slot are ignored until that's fixed.
-- A spool with no color in Spoolman, or a dual-color one, only counts under **Any colors**.
+- A spool with no color in Spoolman, only counts under **Any colors**. A dual-color or gradient one also
+  matches a filament you set to it in **Edit colors**.
 - The inventory is every active spool, on a shelf or in another printer. Shelf spools are suggested first.
 - A see-through spool (its color has an opacity in Spoolman, 0 for clear) is none of the solid colors. It matches a
   filament you set to **Clear** in **Edit colors**, as print files can't say that, or anything under **Any colors**.

@@ -6,6 +6,7 @@ import { applyEdit, changesOf, editFrom, readEdits, rowsOf } from "./edits.js";
 import { byColor, colorsOf, plateWith } from "./bycolor.js";
 import { openZip, paintSlot, readThreeMf, recolor } from "./threemf.js";
 import { distance } from "./match.js";
+import { CLEAR, paintDistance, paintOf, paintText, readPaint } from "./paint.js";
 import { factsOf, openLibrary } from "./library.js";
 import { assign, evaluate, grade, groupParts, hasShort, needsOf, plateRange } from "./match.js";
 import { fetchLoaded, readLoaded, undercolored } from "./spoolswitch.js";
@@ -236,8 +237,8 @@ test("by several colors: any, or each with a filament of its own", () => {
 });
 test("the inventory's colors once each, and the plate a color is on", () => {
   assert.deepEqual(colorsOf([spool("PLA", RED), spool("PETG", RED), spool("PLA", [])]).map((c) => [c.hex, c.spools.length]), [[RED, 2]]);
-  assert.equal(plateWith(model([], [[f("PLA", RED)], [f("PLA", BLUE)]]).files[0].profile, BLUE), 2);
-  assert.equal(plateWith({ plates: [] }, BLUE), null);
+  assert.equal(plateWith(model([], [[f("PLA", RED)], [f("PLA", BLUE)]]).files[0].profile, needsOf([f("PLA", BLUE)])[0]), 2);
+  assert.equal(plateWith({ plates: [] }, { key: "x" }), null);
 });
 
 /** A zip of these files, packed. */
@@ -347,17 +348,46 @@ test("spools named for several colors that have one are found, plain ones left a
 
 test("clear filament is never white, and is matched where a print is set to clear", () => {
   const { shelf: [clear, tint, white] } = readLoaded({ printers: [] }, { source: "spoolswitch", spools: ["#FFFFFF00", "#00AEEF80", "#FFFFFFFF"].map((c, i) => ({ id: 900 + i, material: "PETG", name: "x", brand: "", colors: [c], remaining_g: 500, location: "" })) });
-  const need = needsOf([f("PETG", WHITE)])[0], wants = needsOf([{ type: "PETG", color: null, clear: true, grams: 1 }])[0];
+  const need = needsOf([f("PETG", WHITE)])[0], wants = needsOf([{ type: "PETG", color: null, special: CLEAR, grams: 1 }])[0];
   assert.deepEqual([clear, tint, white].map((s) => grade(need, s)?.grade ?? null), [null, null, "same"]);
   assert.deepEqual([clear, tint, white].map((s) => grade(wants, s)?.grade ?? null), ["same", "close", null]);
   assert.deepEqual([clear, tint, white].map((s) => grade(need, s, "any").grade), ["any", "any", "any"]);
   assert.ok(grade(need, clear, "any").delta > grade(need, white, "any").delta);
-  assert.deepEqual(colorsOf([clear, tint, white]).map((c) => c.hex), [WHITE]);
+  assert.deepEqual(colorsOf([white, tint, clear]).map((c) => c.hex), [CLEAR, "see:#00AEEF80", WHITE]);
   const own = { name: "p", filaments: [f("PETG", WHITE, 5)], plates: [] };
-  const edit = editFrom(own, [{ ...rowsOf(own, null)[0], clear: true }]);
+  const edit = editFrom(own, [{ ...rowsOf(own, null)[0], special: CLEAR }]);
   assert.deepEqual(readEdits(JSON.parse(JSON.stringify({ a: edit }))).get("a"), edit);
-  assert.equal(rowsOf(own, edit)[0].clear, true);
+  assert.equal(rowsOf(own, edit)[0].special, CLEAR);
+  // As 1.5.0 kept it.
+  assert.deepEqual(readEdits({ a: { ...edit, swaps: { "PETG|#FFFFFF": { type: "PETG", color: null, clear: true } } } }).get("a"), edit);
   const p = printer("A", [white, clear]);
   const run = (profile) => evaluate({ files: [{ id: "f", name: "a", profile }] }, { printers: [p], shelf: [] }).parts[0].rows[0].pick.slot.label;
   assert.deepEqual([run(own), run(applyEdit(own, edit))], ["1", "2"]);
+});
+
+const SUNSET = "multi:#FF3B30,#FFD60A,#AF52DE:gradient";
+test("a paint reads back as it was written, and nothing else gets through", () => {
+  for (const one of [RED, CLEAR, SUNSET, "multi:#C02020,#2030C0"]) assert.equal(paintText(one), one);
+  for (const bad of ["red", "see:#FFFFFF", "multi:#FF0000", "multi:#FF0000,url(x)", "see:x;y", null, 5]) assert.equal(readPaint(bad), null);
+  assert.equal(paintOf({ colors: ["#FF3B30", "#FFD60A", "#AF52DE"], gradient: true }), SUNSET);
+  assert.equal(paintOf({ colors: [WHITE], opacity: 0 }), CLEAR);
+  assert.equal(paintOf({ colors: [] }), null);
+  assert.equal(paintDistance(SUNSET, "multi:#FFD60A,#FF3B30,#AF52DE", distance), 0);
+  assert.ok(paintDistance(SUNSET, "multi:#C02020,#2030C0", distance) > 15);
+  assert.equal(paintDistance(SUNSET, CLEAR, distance), null);
+});
+test("a gradient matches only prints set to it, and takes models with no color", () => {
+  const sunset = spool("PLA", ["#FF3B30", "#FFD60A", "#AF52DE"], 500, { gradient: true });
+  const own = { name: "p", filaments: [f("PLA", WHITE)], plates: [] };
+  const edit = editFrom(own, [{ ...rowsOf(own, null)[0], special: SUNSET }]);
+  const p = printer("A", [spool("PLA", WHITE), sunset]);
+  const run = (profile) => evaluate({ files: [{ id: "f", name: "a", profile }] }, { printers: [p], shelf: [] }).parts[0].rows[0].pick.slot.label;
+  assert.deepEqual([run(own), run(applyEdit(own, edit))], ["1", "2"]);
+  assert.deepEqual(changesOf(edit, own), [[WHITE, SUNSET]]);
+  const set = { files: [{ id: "f", name: "a", profile: applyEdit(own, edit) }] };
+  assert.equal(byColor(set, [SUNSET]).status, "same");
+  assert.equal(byColor(set, [WHITE]).status, null);
+  assert.equal(byColor(model([f("PLA", "#FF3B30")]), [SUNSET]).status, null);
+  assert.equal(byColor({ files: [] }, [SUNSET]).status, "none");
+  assert.deepEqual(colorsOf([sunset, spool("PLA", RED)]).map((c) => c.hex), [RED, SUNSET]);
 });

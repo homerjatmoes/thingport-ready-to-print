@@ -2,7 +2,7 @@
 
 import { colorsOf } from "./bycolor.js";
 import { normaliseHex } from "./colour.js";
-import { isClear } from "./match.js";
+import { CLEAR, isSpecial, paintCss, readPaint } from "./paint.js";
 import { MAX_ROWS, rowsOf } from "./edits.js";
 
 const TYPES = ["PLA", "PETG", "ABS", "ASA", "TPU", "PC", "PA", "PVA"];
@@ -20,26 +20,27 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
   box.className = "rp-over";
   host.append(box);
 
-  const dots = colorsOf(spools)
+  const looks = colorsOf(spools);
+  // Clear is always offered: a print may want it before there's a spool of it.
+  if (!looks.some(({ hex }) => hex === CLEAR)) looks.unshift({ hex: CLEAR, spools: [] });
+  const dots = looks
     .map(({ hex, spools: of }) => {
-      const said = `${colorWord(hex)} ${hex}: ${of.slice(0, 4).map(spoolName).join("; ")}`;
-      return `<button type="button" class="rp-dot" data-use="${hex}" data-type="${escapeHtml(of[0].material)}" title="${escapeHtml(said)}" aria-label="${escapeHtml(said)}" style="background:${hex}"></button>`;
+      const said = escapeHtml([colorWord(hex), of.slice(0, 4).map(spoolName).join("; ")].filter(Boolean).join(": "));
+      return `<button type="button" class="rp-dot" data-use="${hex}" data-type="${escapeHtml(of[0]?.material ?? "")}" title="${said}" aria-label="${said}" style="background:${paintCss(hex)}"></button>`;
     })
     .join("");
-  // One button for all of them: a print asks for clear, not for whose.
-  const clears = spools.filter(isClear);
-  const clearSaid = escapeHtml([t("edit.clear"), clears.slice(0, 4).map(spoolName).join("; ")].filter(Boolean).join(": "));
-  const clearDot = `<button type="button" class="rp-dot rp-clear" data-clear data-type="${escapeHtml(clears[0]?.material ?? "")}" title="${clearSaid}" aria-label="${clearSaid}"></button>`;
+  /** What a row's box says where it isn't a color code. */
+  const wordOf = (row) => (row.special ? t(readPaint(row.special).kind === "see" ? "edit.clear" : "edit.multi") : (row.color ?? ""));
 
   function draw() {
     const lines = rows
       .map((row, i) => {
-        const was = row.from ? `${swatch(row.from.color ? [row.from.color] : [])}<span class="rp-dim">→</span>` : "";
+        const was = row.from ? `${swatch(row.from.color)}<span class="rp-dim">→</span>` : "";
         const title = row.from ? t("edit.was", { was: [row.from.type, row.from.color].filter(Boolean).join(" ") }) : t("edit.new");
         return `<div class="rp-row${i === active ? " rp-on" : ""}" data-row="${i}">
           <span class="rp-was" title="${escapeHtml(title)}">${was}</span>
-          <input type="color" data-color="${i}" value="${(row.color ?? "#FFFFFF").toLowerCase()}" aria-label="${escapeHtml(t("edit.color", { n: i + 1 }))}">
-          <input class="rp-field rp-hex" data-hex="${i}" value="${escapeHtml(row.clear ? t("edit.clear") : (row.color ?? ""))}" maxlength="20" placeholder="${escapeHtml(t("edit.noColor"))}" aria-label="${escapeHtml(t("edit.hex", { n: i + 1 }))}">
+          ${row.special ? `<span class="rp-paint" style="background:${paintCss(row.special)}" title="${escapeHtml(colorWord(row.special))}"></span>` : `<input type="color" data-color="${i}" value="${(row.color ?? "#FFFFFF").toLowerCase()}" aria-label="${escapeHtml(t("edit.color", { n: i + 1 }))}">`}
+          <input class="rp-field rp-hex" data-hex="${i}" value="${escapeHtml(wordOf(row))}" maxlength="20" placeholder="${escapeHtml(t("edit.noColor"))}" aria-label="${escapeHtml(t("edit.hex", { n: i + 1 }))}">
           <input class="rp-field rp-type" data-material="${i}" value="${escapeHtml(row.type ?? "")}" maxlength="60" list="rp-types" placeholder="${escapeHtml(t("edit.material"))}" aria-label="${escapeHtml(t("edit.materialOf", { n: i + 1 }))}">
           <button type="button" class="rp-x" data-remove="${i}" aria-label="${escapeHtml(t("edit.remove", { n: i + 1 }))}" title="${escapeHtml(t("edit.remove", { n: i + 1 }))}">×</button>
         </div>`;
@@ -51,7 +52,7 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
       <div class="rp-lines">${lines}</div>
       <datalist id="rp-types">${TYPES.map((type) => `<option value="${type}"></option>`).join("")}</datalist>
       <button type="button" class="rp-btn" data-do="add"${rows.length >= MAX_ROWS ? " disabled" : ""}>${escapeHtml(t("edit.add"))}</button>
-      <div class="rp-dim">${escapeHtml(t("edit.inventory", { n: active + 1 }))}</div><div class="rp-use">${clearDot}${dots}</div>
+      <div class="rp-dim">${escapeHtml(t("edit.inventory", { n: active + 1 }))}</div><div class="rp-use">${dots}</div>
       <div class="rp-bar rp-end">${edit ? `<button type="button" class="rp-btn" data-do="reset">${escapeHtml(t("edit.reset"))}</button>` : ""}<span style="flex:1"></span><button type="button" class="rp-btn" data-do="cancel">${escapeHtml(t("edit.cancel"))}</button><button type="button" class="rp-btn rp-main" data-do="save">${escapeHtml(t("edit.save"))}</button></div>
     </div>`;
   }
@@ -81,15 +82,15 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
     const { color, hex, material } = event.target.dataset;
     if (color !== undefined) {
       rows[color].color = normaliseHex(event.target.value);
-      rows[color].clear = false;
       box.querySelector(`[data-hex="${color}"]`).value = rows[color].color;
     } else if (hex !== undefined) {
       const typed = event.target.value.trim();
       const read = normaliseHex(typed);
       const clear = typed.toLowerCase() === t("edit.clear").toLowerCase();
       event.target.setAttribute("aria-invalid", String(typed !== "" && !read && !clear));
-      if (read || !typed || clear) Object.assign(rows[hex], { color: read, clear });
-      if (read) box.querySelector(`[data-color="${hex}"]`).value = read.toLowerCase();
+      if (read || !typed || clear) Object.assign(rows[hex], { color: read, special: clear ? CLEAR : null });
+      const native = box.querySelector(`[data-color="${hex}"]`);
+      if (read && native) native.value = read.toLowerCase();
     } else if (material !== undefined) rows[material].type = event.target.value;
   });
   box.addEventListener("click", (event) => {
@@ -98,13 +99,8 @@ export function openEditor({ host, t, look, name, profile, edit, spools, onSave,
     const button = event.target.closest("button");
     if (!button) return;
     const { do: act, remove, use, type } = button.dataset;
-    if (button.matches("[data-clear]")) {
-      Object.assign(rows[active], { color: null, clear: true, type: type || rows[active].type });
-      draw();
-      box.querySelector("[data-clear]")?.focus();
-    } else if (use) {
-      rows[active].clear = false;
-      rows[active].color = use;
+    if (use) {
+      Object.assign(rows[active], isSpecial(use) ? { color: null, special: use } : { color: use, special: null });
       rows[active].type = type || rows[active].type;
       draw();
       box.querySelector(`[data-use="${use}"]`)?.focus();

@@ -4,7 +4,8 @@ import { byColor, colorsOf, MAX_PICKS, plateWith } from "./bycolor.js";
 import { nameOf, normaliseHex } from "./colour.js";
 import { openEditor } from "./editor.js";
 import { changesOf, editFrom } from "./edits.js";
-import { evaluate, family, groupParts, hasClose, hasShort, isClear, MODES, needsOf, plateRange } from "./match.js";
+import { evaluate, family, groupParts, hasClose, hasShort, MODES, needsOf, plateRange } from "./match.js";
+import { isSpecial, paintCss, paintOf, paintText, readPaint } from "./paint.js";
 import { openLibrary } from "./library.js";
 import { createPictures, drawable, DRAW_BY_ITSELF } from "./pictures.js";
 import { fetchLoaded, undercolored } from "./spoolswitch.js";
@@ -21,27 +22,24 @@ const escapeHtml = (text) =>
   String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // Only checked "#RRGGBB" colors reach a style: colour.js made every one.
-/** A spool's swatch: its colors, or the one it has over a checkerboard where it's see-through. */
-function spoolSwatch(spool, size = "") {
-  if (!isClear(spool)) return swatch(spool.colors, size, spool.gradient);
-  const tint = `color-mix(in srgb, ${spool.colors[0]} ${Math.round(spool.opacity * 100)}%, transparent)`;
-  return `<span class="rp-sw rp-clear ${size}" style="--rp-tint-over:${tint}" aria-hidden="true"></span>`;
-}
-/** A needed filament's. */
-const needSwatch = (need) =>
-  need.clear ? '<span class="rp-sw rp-clear" aria-hidden="true"></span>' : swatch(need.color ? [need.color] : []);
-
-function swatch(colors, size = "", gradient = false) {
-  if (!colors.length) return `<span class="rp-sw rp-what ${size}" aria-hidden="true"></span>`;
-  const step = 100 / colors.length;
-  const stops = colors.map((c, i) => `${c} ${i * step}% ${(i + 1) * step}%`).join(", ");
-  const fill = gradient && colors.length > 1 ? `linear-gradient(90deg, ${colors.join(", ")})` : colors.length > 1 ? `linear-gradient(90deg, ${stops})` : colors[0];
-  return `<span class="rp-sw ${size}" style="background:${fill}" aria-hidden="true"></span>`;
-}
+/** A swatch of a paint (paint.js), or of one that isn't known. */
+const swatch = (paint, size = "") =>
+  paint
+    ? `<span class="rp-sw ${size}" style="background:${paintCss(paint)}" aria-hidden="true"></span>`
+    : `<span class="rp-sw rp-what ${size}" aria-hidden="true"></span>`;
+const spoolSwatch = (spool, size) => swatch(paintOf(spool), size);
+const needSwatch = (need) => swatch(need.special ?? need.color);
 
 const COLOR_WORDS = { lightGrey: "light gray", grey: "gray", darkGrey: "dark gray", cyan: "sky blue" };
-const colorWord = (hex) => COLOR_WORDS[nameOf(hex)] ?? nameOf(hex);
-const needName = (need) => [need.type, need.clear && "clear", need.color && `${colorWord(need.color)} (${need.color})`].filter(Boolean).join(" ");
+const solidWord = (hex) => COLOR_WORDS[nameOf(hex)] ?? nameOf(hex);
+/** A paint in words: "green (#00AE42)", "clear", "red/blue gradient". */
+function colorWord(text) {
+  const paint = readPaint(text);
+  if (paint.kind === "solid") return `${solidWord(text)} (${text})`;
+  if (paint.kind === "see") return paint.opacity <= 0.3 ? "clear" : `see-through ${solidWord(paint.colors[0])}`;
+  return `${[...new Set(paint.colors.map(solidWord))].join("/")} ${paint.gradient ? "gradient" : "multicolor"}`;
+}
+const needName = (need) => [need.type, (need.special ?? need.color) && colorWord(need.special ?? need.color)].filter(Boolean).join(" ");
 const spoolName = (spool) => `${[spool.brand, spool.name || spool.material].filter(Boolean).join(" ")} (#${spool.id})`;
 
 export default async function mount(thingport) {
@@ -60,7 +58,7 @@ export default async function mount(thingport) {
     if (TABS.includes(kept.tab)) view.tab = kept.tab;
     if (kept.by === "color") view.by = "color";
     if (COLOR_TABS.includes(kept.colorTab)) view.colorTab = kept.colorTab;
-    if (Array.isArray(kept.picks)) view.picks = [...new Set(kept.picks.map(normaliseHex).filter(Boolean))].slice(0, MAX_PICKS);
+    if (Array.isArray(kept.picks)) view.picks = [...new Set(kept.picks.map(paintText).filter(Boolean))].slice(0, MAX_PICKS);
     view.shownIn = view.picks.includes(kept.shownIn) ? kept.shownIn : (view.picks[0] ?? null);
     view.all = kept.all === true;
     if (Array.isArray(kept.hushed)) view.hushed = kept.hushed.filter(Number.isInteger);
@@ -112,8 +110,8 @@ export default async function mount(thingport) {
       const dots = colors
         .map(({ hex, spools: of }) => {
           const names = of.slice(0, 4).map(spoolName).join("; ");
-          const said = `${colorWord(hex)} ${hex}: ${names}${of.length > 4 ? ` +${of.length - 4}` : ""}`;
-          return `<button type="button" class="rp-dot" data-pick="${hex}" aria-pressed="${view.picks.includes(hex)}" title="${escapeHtml(said)}" aria-label="${escapeHtml(said)}" style="background:${hex}"></button>`;
+          const said = `${colorWord(hex)}: ${names}${of.length > 4 ? ` +${of.length - 4}` : ""}`;
+          return `<button type="button" class="rp-dot" data-pick="${hex}" aria-pressed="${view.picks.includes(hex)}" title="${escapeHtml(said)}" aria-label="${escapeHtml(said)}" style="background:${paintCss(hex)}"></button>`;
         })
         .join("");
       return `<div class="rp-dots"><span class="rp-dim">${escapeHtml(title)}</span><div>${dots}</div></div>`;
@@ -125,8 +123,8 @@ export default async function mount(thingport) {
     const onShelf = new Set((loaded?.shelf ?? []).map((spool) => spool.id));
     const chips = view.picks
       .map((hex) => {
-        const word = `${colorWord(hex)} ${hex}`;
-        return `<span class="rp-chip${view.shownIn === hex ? " rp-on" : ""}"><button type="button" data-show="${hex}" aria-pressed="${view.shownIn === hex}" title="${escapeHtml(t("pick.show"))}">${swatch([hex])}${escapeHtml(word)}</button><button type="button" data-drop="${hex}" aria-label="${escapeHtml(t("pick.remove", { color: word }))}">×</button></span>`;
+        const word = colorWord(hex);
+        return `<span class="rp-chip${view.shownIn === hex ? " rp-on" : ""}"><button type="button" data-show="${hex}" aria-pressed="${view.shownIn === hex}" title="${escapeHtml(t("pick.show"))}">${swatch(hex)}${escapeHtml(word)}</button><button type="button" data-drop="${hex}" aria-label="${escapeHtml(t("pick.remove", { color: word }))}">×</button></span>`;
       })
       .join("");
     const several = view.picks.length > 1;
@@ -134,7 +132,7 @@ export default async function mount(thingport) {
     el.picker.innerHTML = `
       <div class="rp-shelf">${row(t("pick.loaded"), mine.filter((spool) => !onShelf.has(spool.id)))}${row(t("pick.shelf"), mine.filter((spool) => onShelf.has(spool.id)))}</div>
       <div class="rp-bar">
-        <label class="rp-any"><input type="color" data-any value="${(view.shownIn ?? "#2E9D57").toLowerCase()}">${escapeHtml(t("pick.other"))}</label>
+        <label class="rp-any"><input type="color" data-any value="${(view.shownIn && !isSpecial(view.shownIn) ? view.shownIn : "#2E9D57").toLowerCase()}">${escapeHtml(t("pick.other"))}</label>
         <select class="rp-field" data-material aria-label="${escapeHtml(t("pick.material"))}"><option value="">${escapeHtml(t("pick.anyMaterial"))}</option>${families.map((name) => `<option${name === view.material ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>
         ${chips}
         ${several ? `<select class="rp-field" data-all aria-label="${escapeHtml(t("pick.how"))}"><option value="any"${view.all ? "" : " selected"}>${escapeHtml(t("pick.uses.any"))}</option><option value="all"${view.all ? " selected" : ""}>${escapeHtml(t("pick.uses.all"))}</option></select>` : ""}
@@ -154,7 +152,7 @@ export default async function mount(thingport) {
             let word = t("slot.empty");
             if (conflict.length) {
               title = t("slot.conflict", { slot: slot.label, ids: conflict.join(", #") });
-              mark = swatch([], "rp-l");
+              mark = swatch(null, "rp-l");
               word = t("slot.twice");
             } else if (spool) {
               const facts = [spoolName(spool), spool.material, spool.grams !== null && `${spool.grams} g`, !spool.colors.length && t("slot.noColor")];
@@ -328,13 +326,13 @@ export default async function mount(thingport) {
     // An exact match is shown as it is, unless its colors were set here.
     if (!file || (!hit && !result.file.edited)) return null;
     const shown = hit ?? result.hits[0];
-    const color = hit ? hit.pick : shown.need.color;
+    const color = hit ? hit.pick : (shown.need.special ?? shown.need.color);
     // One filament: the whole of it changes, so Thingport's own render does.
     if (result.needs.length === 1) return { kind: "tint", fileId: file.id, color, large: false };
     const own = result.file.original ?? result.file.profile;
     const from = shown.need.was ?? shown.need.color;
-    const changes = [...changesOf(result.file.edit, own).filter(([was]) => was !== from), [from, color]];
-    return { kind: "draw", modelId: model.id, fileId: file.id, plate: plateWith(result.file.profile, shown.need.color), changes, named: needsOf(own.filaments).map((need) => need.color), color, large: file.size > DRAW_BY_ITSELF };
+    const changes = [...changesOf(result.file.edit, own).filter(([was]) => was !== from), ...(from ? [[from, color]] : [])];
+    return { kind: "draw", modelId: model.id, fileId: file.id, plate: plateWith(result.file.profile, shown.need), changes, named: needsOf(own.filaments).map((need) => need.color), color, large: file.size > DRAW_BY_ITSELF };
   }
 
   function colorCard(entry, i) {
@@ -342,7 +340,7 @@ export default async function mount(thingport) {
     const job = pictureJob(entry);
     const lines = result.hits.map(
       ({ pick, need, grade }) =>
-        `<div class="rp-swap"><span class="rp-pair">${swatch([need.color])}${swatch([pick])}</span><span>${escapeHtml(needName(need))} <b class="rp-grade rp-${grade}">${escapeHtml(t(`grade.${grade}`))}</b></span></div>`,
+        `<div class="rp-swap"><span class="rp-pair">${needSwatch(need)}${swatch(pick)}</span><span>${escapeHtml(needName(need))} <b class="rp-grade rp-${grade}">${escapeHtml(t(`grade.${grade}`))}</b></span></div>`,
     );
     const rest = result.needs.filter((need) => !result.hits.some((hit) => hit.need === need));
     if (rest.length)
@@ -360,7 +358,7 @@ export default async function mount(thingport) {
     const job = pictureJob(entry);
     if (!job || (job.large && !asked)) return;
     const caption = card.querySelector("[data-caption]");
-    const say = (key) => caption && (caption.textContent = t(key, { color: `${colorWord(job.color)} (${job.color})` }));
+    const say = (key) => caption && (caption.textContent = t(key, { color: colorWord(job.color) }));
     if (asked) say("color.drawing");
     pictures[asked ? "now" : "watch"](card.querySelector(".rp-pic"), { ...job, done: () => say("color.shown"), failed: () => say("color.failed") });
   }
@@ -511,6 +509,8 @@ export default async function mount(thingport) {
     view.shownIn = view.picks.includes(hex) ? hex : view.picks.includes(view.shownIn) ? view.shownIn : (view.picks.at(-1) ?? null);
     shown = SHOWN;
     work();
+    // Few models are set to clear or a gradient: the ones that name no color are what there is to look at.
+    if (isSpecial(hex) && view.shownIn === hex && !byColors?.some(({ result }) => result.status === "same" || result.status === "close")) view.colorTab = "none";
     draw();
     el.picker.querySelector(`[data-pick="${hex}"]`)?.focus();
   }

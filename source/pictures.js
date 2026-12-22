@@ -1,8 +1,8 @@
 // Models drawn in a picked color. One that names no color is Thingport's own gray render, tinted; one with several
 // filaments is drawn here from its 3MF with only the close one changed. Each is made as its card scrolls into view.
 
-import { hexToLab } from "./colour.js";
 import { distance } from "./match.js";
+import { drawnColor, readPaint } from "./paint.js";
 import { readThreeMf, recolor } from "./threemf.js";
 
 /** A 3MF up to this is drawn as its card comes into view; a larger one when asked. */
@@ -16,13 +16,13 @@ const SIZE = 480;
 const WAITS = [2000, 4000, 8000, 15_000, 15_000, 15_000, 15_000];
 const KEPT = 400;
 
-/** A color as it's drawn: the darkest a little lighter, or no shape would show in them. */
-export function drawnColor(hex) {
-  const [l] = hexToLab(hex);
-  if (l >= 24) return hex;
-  const lift = (24 - l) / 100;
-  const channel = (i) => Math.round(Number.parseInt(hex.slice(i, i + 2), 16) * (1 - lift) + 255 * lift);
-  return `#${[1, 3, 5].map((i) => channel(i).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+/** How solid something see-through is drawn: enough to make out its shape. */
+const drawnOpacity = (opacity) => Math.max(0.3, opacity);
+
+/** What fills a model's outline: its color, or a gradient up it as it prints, or its colors across it. */
+function fillCss({ kind, colors, gradient }) {
+  const drawn = colors.map(drawnColor);
+  return kind === "multi" ? `linear-gradient(${gradient ? "to top" : "to right"}, ${drawn.join(", ")})` : drawn[0];
 }
 
 /** So many at a time, first come first served. */
@@ -98,6 +98,25 @@ export function createPictures(thingport, root) {
     return stage;
   }
 
+  /** A gradient runs up a print; colors side by side in the strand, across it. */
+  function blend(THREE, geometry, material, { colors, gradient }) {
+    const at = geometry.getAttribute("position");
+    const axis = gradient ? 2 : 0;
+    geometry.computeBoundingBox();
+    const [low, high] = [geometry.boundingBox.min.getComponent(axis), geometry.boundingBox.max.getComponent(axis)];
+    const stops = colors.map((hex) => new THREE.Color(drawnColor(hex)));
+    const shades = new Float32Array(at.count * 3);
+    const shade = new THREE.Color();
+    for (let i = 0; i < at.count; i += 1) {
+      const place = ((at.array[i * 3 + axis] - low) / (high - low || 1)) * (stops.length - 1);
+      const stop = Math.min(Math.floor(place), stops.length - 2);
+      shade.lerpColors(stops[stop], stops[stop + 1], place - stop).toArray(shades, i * 3);
+    }
+    geometry.setAttribute("color", new THREE.BufferAttribute(shades, 3));
+    material.color.set("#FFFFFF");
+    material.vertexColors = true;
+  }
+
   async function draw({ modelId, fileId, plate, changes, named, color: to }) {
     const { palette, parts: all } = await readThreeMf(await thingport.models.file(modelId, fileId));
     const colors = recolor(palette, changes, distance, named, [...new Set(all.map(({ slot }) => slot))]);
@@ -115,8 +134,11 @@ export function createPictures(thingport, root) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       geometry.computeVertexNormals();
-      const color = drawnColor(colors[slot] ?? "#BDBDBD");
-      group.add(new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide })));
+      const paint = readPaint(colors[slot]) ?? { kind: "solid", colors: ["#BDBDBD"] };
+      const material = new THREE.MeshLambertMaterial({ color: drawnColor(paint.colors[0]), side: THREE.DoubleSide });
+      if (paint.kind === "see") Object.assign(material, { transparent: true, opacity: drawnOpacity(paint.opacity), depthWrite: false });
+      if (paint.kind === "multi") blend(THREE, geometry, material, paint);
+      group.add(new THREE.Mesh(geometry, material));
     }
     try {
       const box = new THREE.Box3().setFromObject(group);
@@ -167,9 +189,12 @@ export function createPictures(thingport, root) {
     if (!url) return void job.failed?.();
     const picture = document.createElement("div");
     picture.className = kind === "tint" ? "rp-tint" : "rp-drawn";
+    const paint = readPaint(color);
+    if (paint?.kind === "see") picture.classList.add("rp-glass");
     if (kind === "tint") {
       const fill = document.createElement("div");
-      fill.style.background = drawnColor(color);
+      if (paint.kind === "see") picture.style.opacity = String(drawnOpacity(paint.opacity) + 0.15);
+      fill.style.background = fillCss(paint);
       fill.style.maskImage = `url("${url}")`;
       fill.style.webkitMaskImage = `url("${url}")`;
       picture.append(fill);
@@ -178,6 +203,7 @@ export function createPictures(thingport, root) {
     img.src = url;
     img.alt = "";
     picture.append(img);
+    el.classList.toggle("rp-behind", paint?.kind === "see");
     el.replaceChildren(picture);
     job.done?.();
   }

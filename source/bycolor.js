@@ -2,7 +2,8 @@
 // Plain data in, plain data out: tested in test.mjs.
 
 import { hexToLab } from "./colour.js";
-import { CLOSE, distance, family, isClear, needsOf, SAME } from "./match.js";
+import { CLOSE, distance, family, needsOf, SAME } from "./match.js";
+import { isSpecial, paintDistance, paintOf, readPaint } from "./paint.js";
 
 /** The most colors picked at once. */
 export const MAX_PICKS = 8;
@@ -18,21 +19,30 @@ export function inHueOrder(a, b) {
   return p[0] - q[0] || p[1] - q[1] || (p[2] ?? 0) - (q[2] ?? 0);
 }
 
-/** The colors of these spools, each once with the spools that have it. A dual-color spool is under each of its own; a
- *  see-through one is no solid color, so it's under none. */
+/** What these spools look like, each look once as `hex` with the spools that have it: clear and tinted ones first, then
+ *  solid colors, then gradients and dual colors, which are one thing to pick and not each of their colors. */
 export function colorsOf(spools) {
   const found = new Map();
-  for (const spool of spools) if (!isClear(spool)) for (const hex of spool.colors) found.set(hex, [...(found.get(hex) ?? []), spool]);
-  return [...found].map(([hex, of]) => ({ hex, spools: of })).toSorted((a, b) => inHueOrder(a.hex, b.hex));
+  for (const spool of spools) {
+    const paint = paintOf(spool);
+    if (paint) found.set(paint, [...(found.get(paint) ?? []), spool]);
+  }
+  const kind = (text) => ["see", "solid", "multi"].indexOf(readPaint(text).kind);
+  const first = (text) => readPaint(text).colors[0];
+  return [...found].map(([hex, of]) => ({ hex, spools: of })).toSorted((a, b) => kind(a.hex) - kind(b.hex) || inHueOrder(first(a.hex), first(b.hex)));
 }
+
+/** How far a filament is from what was picked, or null where they're different kinds of thing. */
+const apart = (pick, need) =>
+  isSpecial(pick) ? (need.special ? paintDistance(pick, need.special, distance) : null) : need.color ? distance(pick, need.color) : null;
 
 const gradeOf = (delta) => (delta <= SAME ? "same" : delta <= CLOSE ? "close" : null);
 
 /** Which of a profile's filaments each picked color stands for, a filament of its own for each; null where none is. */
 function hitsFor(needs, picks) {
   const pairs = picks
-    .flatMap((pick) => needs.filter((need) => need.color).map((need) => ({ pick, need, delta: distance(pick, need.color) })))
-    .filter((pair) => gradeOf(pair.delta))
+    .flatMap((pick) => needs.map((need) => ({ pick, need, delta: apart(pick, need) })))
+    .filter((pair) => pair.delta !== null && gradeOf(pair.delta))
     .toSorted((a, b) => a.delta - b.delta);
   const hits = new Map();
   const used = new Set();
@@ -55,7 +65,7 @@ export function byColor(model, picks, { all = false, material = null } = {}) {
   let other = false;
   for (const file of model.files) {
     const needs = needsOf(file.profile?.filaments);
-    if (needs.some((need) => need.color)) named = true;
+    if (needs.some((need) => need.color || need.special)) named = true;
     else if (material && needs.length && !needs.some((need) => !need.type || family(need.type) === material)) other = true;
     const fits = needs.filter((need) => !material || !need.type || family(need.type) === material);
     const found = hitsFor(fits, picks);
@@ -74,7 +84,7 @@ export function byColor(model, picks, { all = false, material = null } = {}) {
 }
 
 /** The first plate that prints with a filament's color, where the profile says each plate's; else null, for all. */
-export function plateWith(profile, color) {
+export function plateWith(profile, wanted) {
   if ((profile?.plates?.length ?? 0) < 2) return null;
-  return profile.plates.find((plate) => needsOf(plate.filaments).some((need) => need.color === color))?.index ?? null;
+  return profile.plates.find((plate) => needsOf(plate.filaments).some((need) => need.key === wanted.key))?.index ?? null;
 }
