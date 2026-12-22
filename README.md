@@ -71,6 +71,8 @@ which is usually a sliced one; the card says so when it doesn't.
 - Every filament gets its own slot. Two spools claiming one slot are ignored until that's fixed.
 - A spool with no color in Spoolman, or a dual-color one, only counts under **Any colors**.
 - The inventory is every active spool, on a shelf or in another printer. Shelf spools are suggested first.
+- Spools named dual, rainbow, gradient and so on that have fewer than two colors in Spoolman are listed in a note at
+  the top: until their filament is set to multicolor there, they pass for a plain color.
 - A spool with less left than the print takes is still listed, with a warning.
 - It doesn't check bed size, nozzle size or which printer a profile was sliced for.
 

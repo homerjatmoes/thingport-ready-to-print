@@ -35,6 +35,10 @@
 
   .rp-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 8px; background: var(--rp-tint); flex-shrink: 0; }
   .rp-note > span { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  .rp-note details { flex: 1; min-width: 200px; }
+  .rp-note summary { cursor: pointer; }
+  .rp-note ul { max-height: 120px; overflow-y: auto; margin: 6px 0 0; padding: 0; list-style: none; }
+  .rp-note li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
   .rp-note.rp-bad { background: color-mix(in srgb, var(--tp-error) 12%, transparent); }
 
   .rp-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -16px; padding: 0 16px 16px; }

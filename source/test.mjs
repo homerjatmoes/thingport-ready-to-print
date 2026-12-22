@@ -8,7 +8,7 @@ import { openZip, paintSlot, readThreeMf, recolor } from "./threemf.js";
 import { distance } from "./match.js";
 import { factsOf, openLibrary } from "./library.js";
 import { assign, evaluate, grade, groupParts, hasShort, needsOf, plateRange } from "./match.js";
-import { fetchLoaded, readLoaded } from "./spoolswitch.js";
+import { fetchLoaded, readLoaded, undercolored } from "./spoolswitch.js";
 
 let nextId = 1;
 const spool = (material, colors, grams = 800, more = {}) => ({ id: nextId++, brand: "B", material, name: "", colors: [colors].flat(), grams, location: "", ...more });
@@ -335,4 +335,12 @@ test("set colors outlast a new window, and a reset brings Thingport's back", asy
   assert.equal(again.models()[0].files[0].original.filaments[0].color, RED);
   await again.setEdit("f0", null);
   assert.equal(again.models()[0].files[0].profile.filaments[0].color, RED);
+});
+
+test("spools named for several colors that have one are found, plain ones left alone", () => {
+  const named = (name, colors = [RED]) => ({ ...spool("PLA", colors), name });
+  const yes = ["Dual Black Purple", "Silk Red/Blue", "Rainbow", "PLA Tri-Color Silk", "Multicolor", "Gradient Sunset", "Two-Tone"].map((n) => named(n));
+  const no = ["Matte Black", "Silk Copper", "Red", "Individual Blue", "PLA+ 1.75/1kg", "Triton Gray"].map((n) => named(n));
+  assert.deepEqual(undercolored([...yes, ...no]).map((s) => s.name), yes.map((s) => s.name));
+  assert.deepEqual(undercolored([named("Rainbow", [RED, BLUE])]), []);
 });

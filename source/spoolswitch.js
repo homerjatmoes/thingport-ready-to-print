@@ -23,6 +23,7 @@ export function readLoaded(state, exported) {
       material: text(spool.material),
       name: text(spool.name),
       colors: (Array.isArray(spool.colors) ? spool.colors : []).map((c) => normaliseHex(String(c))).filter(Boolean),
+      gradient: spool.color_direction === "longitudinal",
       grams: Number.isFinite(spool.remaining_g) ? Math.max(0, Math.round(spool.remaining_g)) : null,
       location: text(spool.location),
     });
@@ -42,6 +43,13 @@ export function readLoaded(state, exported) {
   }));
   return { printers, shelf: [...spools.values()].filter((spool) => !loaded.has(spool.id)) };
 }
+
+// Names of filaments wound in several colors: "Dual Black Purple", "Tri-Color", "Rainbow", "Silk Red/Blue".
+const SEVERAL =
+  /\b(?:dual|duo|bi-?colou?r|two-?tone|tri-?colou?r|tricolou?r|quad-?colou?r|multi-?colou?r(?:ed)?|rainbow|gradient|colou?r[- ]?(?:change|changing|shift)|co-?extruded)\b|\b(?:two|three|four|multi|tri|quad) colou?rs?\b|[a-z]{3,} ?\/ ?[a-z]{3,}/i;
+
+/** Spools whose name says several colors where Spoolman has one, or none: they'd pass for a plain one. */
+export const undercolored = (spools) => spools.filter((spool) => spool.colors.length < 2 && SEVERAL.test(spool.name));
 
 /** What's loaded now, from the first address that answers; the one that did is tried first next time. */
 export async function fetchLoaded(thingport, urls = SPOOLSWITCH_URLS) {

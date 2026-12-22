@@ -580,6 +580,7 @@ export function readLoaded(state, exported) {
       material: text(spool.material),
       name: text(spool.name),
       colors: (Array.isArray(spool.colors) ? spool.colors : []).map((c) => normaliseHex(String(c))).filter(Boolean),
+      gradient: spool.color_direction === "longitudinal",
       grams: Number.isFinite(spool.remaining_g) ? Math.max(0, Math.round(spool.remaining_g)) : null,
       location: text(spool.location),
     });
@@ -599,6 +600,13 @@ export function readLoaded(state, exported) {
   }));
   return { printers, shelf: [...spools.values()].filter((spool) => !loaded.has(spool.id)) };
 }
+
+// Names of filaments wound in several colors: "Dual Black Purple", "Tri-Color", "Rainbow", "Silk Red/Blue".
+const SEVERAL =
+  /\b(?:dual|duo|bi-?colou?r|two-?tone|tri-?colou?r|tricolou?r|quad-?colou?r|multi-?colou?r(?:ed)?|rainbow|gradient|colou?r[- ]?(?:change|changing|shift)|co-?extruded)\b|\b(?:two|three|four|multi|tri|quad) colou?rs?\b|[a-z]{3,} ?\/ ?[a-z]{3,}/i;
+
+/** Spools whose name says several colors where Spoolman has one, or none: they'd pass for a plain one. */
+export const undercolored = (spools) => spools.filter((spool) => spool.colors.length < 2 && SEVERAL.test(spool.name));
 
 /** What's loaded now, from the first address that answers; the one that did is tried first next time. */
 export async function fetchLoaded(thingport, urls = SPOOLSWITCH_URLS) {
@@ -1658,11 +1666,11 @@ const escapeHtml = (text) =>
   String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // Only checked "#RRGGBB" colors reach a style: colour.js made every one.
-function swatch(colors, size = "") {
+function swatch(colors, size = "", gradient = false) {
   if (!colors.length) return `<span class="rp-sw rp-what ${size}" aria-hidden="true"></span>`;
   const step = 100 / colors.length;
   const stops = colors.map((c, i) => `${c} ${i * step}% ${(i + 1) * step}%`).join(", ");
-  const fill = colors.length > 1 ? `linear-gradient(90deg, ${stops})` : colors[0];
+  const fill = gradient && colors.length > 1 ? `linear-gradient(90deg, ${colors.join(", ")})` : colors.length > 1 ? `linear-gradient(90deg, ${stops})` : colors[0];
   return `<span class="rp-sw ${size}" style="background:${fill}" aria-hidden="true"></span>`;
 }
 
@@ -1678,7 +1686,7 @@ export default async function mount(thingport) {
   const library = openLibrary(thingport);
 
   // What's picked, kept for next time: printers left out, how colors compare, the fewest colors and the tab.
-  const view = { off: [], mode: "close", min: 1, tab: "ready", by: "loaded", colorTab: "same", picks: [], shownIn: null, all: false, material: "" };
+  const view = { off: [], mode: "close", min: 1, tab: "ready", by: "loaded", colorTab: "same", picks: [], shownIn: null, all: false, material: "", hushed: [] };
   const kept = await storage.get(VIEW_KEY).catch(() => null);
   if (kept && typeof kept === "object") {
     if (Array.isArray(kept.off)) view.off = kept.off.filter((key) => typeof key === "string");
@@ -1690,6 +1698,7 @@ export default async function mount(thingport) {
     if (Array.isArray(kept.picks)) view.picks = [...new Set(kept.picks.map(normaliseHex).filter(Boolean))].slice(0, MAX_PICKS);
     view.shownIn = view.picks.includes(kept.shownIn) ? kept.shownIn : (view.picks[0] ?? null);
     view.all = kept.all === true;
+    if (Array.isArray(kept.hushed)) view.hushed = kept.hushed.filter(Number.isInteger);
     if (typeof kept.material === "string") view.material = kept.material;
   }
   const saveView = () => void storage.set(VIEW_KEY, view).catch(() => {});
@@ -1785,7 +1794,7 @@ export default async function mount(thingport) {
             } else if (spool) {
               const facts = [spoolName(spool), spool.material, spool.grams !== null && `${spool.grams} g`, !spool.colors.length && t("slot.noColor")];
               title = `${slot.label}: ${facts.filter(Boolean).join(" · ")}`;
-              mark = swatch(spool.colors, "rp-l");
+              mark = swatch(spool.colors, "rp-l", spool.gradient);
               word = spool.material;
             }
             return `<span class="rp-slot" title="${escapeHtml(title)}">${mark}<span>${escapeHtml(slot.label)} ${escapeHtml(word)}</span></span>`;
@@ -1802,13 +1811,20 @@ export default async function mount(thingport) {
     if (problems.printers) note(t("error.printers", { error: problems.printers }), true);
     if (problems.library) note(t("error.library", { error: problems.library }), true);
     if (problems.failed) note(t("error.failed", { count: problems.failed }), true);
+    const plain = loaded ? undercolored(spoolsAll()).filter((spool) => !view.hushed.includes(spool.id)) : [];
+    if (plain.length)
+      notes.push(
+        `<div class="rp-note"><details><summary>${escapeHtml(t(plain.length === 1 ? "several.one" : "several.many", { count: plain.length }))}</summary><div class="rp-dim">${escapeHtml(t("several.fix"))}</div><ul>${plain.map((spool) => `<li>${swatch(spool.colors)} ${escapeHtml(spoolName(spool))}${spool.location ? ` · ${escapeHtml(spool.location)}` : ""}</li>`).join("")}</ul></details><button type="button" class="rp-btn" data-act="hush">${escapeHtml(t("several.hide"))}</button></div>`,
+      );
     if (progress) note(t("progress", progress));
     if (reading) note(t("missing.progress", reading), false, `<button type="button" class="rp-btn" data-act="stop">${escapeHtml(t("missing.stop"))}</button>`);
     else if ((inColors() ? view.colorTab === "none" : view.tab === "unknown") && libraryRead && !busy) {
       const count = library.unread().length;
       if (count) note(t("missing.text", { count }), false, `<button type="button" class="rp-btn" data-act="read">${escapeHtml(t("missing.read"))}</button>`);
     }
+    const opened = el.notes.querySelector("details")?.open;
     el.notes.innerHTML = notes.join("");
+    if (opened) el.notes.querySelector("details")?.setAttribute("open", "");
   }
 
   /** Every model against the picked colors. */
@@ -1860,7 +1876,7 @@ export default async function mount(thingport) {
     if (!pick) return `<li title="${escapeHtml(needName(need))}">${wanted}–</li>`;
     const { slot, loading } = pick;
     const said = `${needName(need)} → ${slot.label}: ${spoolName(slot.spool)}`;
-    return `<li title="${escapeHtml(said)}"><span class="rp-pair">${wanted}${swatch(slot.spool.colors)}</span>${escapeHtml(slot.label)}${loading ? ` <i>${escapeHtml(t("row.load"))}</i>` : ""}</li>`;
+    return `<li title="${escapeHtml(said)}"><span class="rp-pair">${wanted}${swatch(slot.spool.colors, "", slot.spool.gradient)}</span>${escapeHtml(slot.label)}${loading ? ` <i>${escapeHtml(t("row.load"))}</i>` : ""}</li>`;
   }
 
   const placeOf = ({ spool, inSlot }) => (inSlot ? `${inSlot.printer.name} ${inSlot.slot.label}` : spool.location);
@@ -1877,7 +1893,7 @@ export default async function mount(thingport) {
       after.length && t("swap.after", { plates: plateRange(after) }),
       others.length && t("swap.or", { names: others.map((o) => `${spoolName(o.spool)}${placeOf(o) ? `, ${placeOf(o)}` : ""} (${gradeWord(o)})`).join("; ") }),
     ].filter(Boolean);
-    return `<div class="rp-swap">${swatch(spool.colors)}<span>${words.replace("\u0000", () => link)} <b class="rp-grade rp-${grade}">${escapeHtml(gradeWord({ grade }))}</b>${more.map((line) => `<br><span class="rp-dim">${escapeHtml(line)}</span>`).join("")}</span></div>`;
+    return `<div class="rp-swap">${swatch(spool.colors, "", spool.gradient)}<span>${words.replace("\u0000", () => link)} <b class="rp-grade rp-${grade}">${escapeHtml(gradeWord({ grade }))}</b>${more.map((line) => `<br><span class="rp-dim">${escapeHtml(line)}</span>`).join("")}</span></div>`;
   }
 
   /** The button that sets a model's colors, and a word where they've been set. */
@@ -2194,6 +2210,11 @@ export default async function mount(thingport) {
     if (editing) return edit(editing, file);
     if (act === "refresh") return void refresh();
     if (act === "read") return void readMissing();
+    if (act === "hush") {
+      view.hushed = [...new Set([...view.hushed, ...undercolored(spoolsAll()).map((spool) => spool.id)])];
+      saveView();
+      return drawNotes();
+    }
     if (act === "stop") return stopReading();
     if (act === "more") {
       shown += SHOWN;
