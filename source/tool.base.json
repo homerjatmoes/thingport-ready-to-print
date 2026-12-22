@@ -1,0 +1,11 @@
+{
+  "name": "Ready to print",
+  "description": "Finds the models in your library that print with the filament loaded in your printers right now, plate by plate, and the ones a spool change away. Reads what's loaded from SpoolSwitch (Spoolman).",
+  "version": "1.1.0",
+  "author": "homerjatmoes",
+  "authorUrl": "https://github.com/homerjatmoes",
+  "window": { "width": 1280, "height": 780 },
+  "hosts": [],
+  "category": "planners",
+  "locales": ["en"]
+}

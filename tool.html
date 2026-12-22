@@ -1,0 +1,87 @@
+<style>
+  .rp { --rp-ok: var(--tp-success); --rp-near: var(--tp-warning); --rp-tint: color-mix(in srgb, var(--tp-text) 6%, transparent);
+    --rp-line: color-mix(in srgb, var(--tp-text) 25%, transparent);
+    height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 0; overflow: hidden;
+    background: var(--tp-paper); color: var(--tp-text); font: 13px/1.45 var(--tp-font); }
+  .rp :where(*, *::before, *::after) { box-sizing: border-box; }
+  .rp [hidden] { display: none !important; }
+  .rp :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; }
+  .rp :where(button:disabled) { opacity: 0.5; cursor: default; }
+  .rp :where(input, select) { font: inherit; color: var(--tp-text); }
+  .rp :where(button, input, select, a):focus-visible { outline: 2px solid var(--tp-accent); outline-offset: 2px; }
+  .rp a { color: var(--tp-accent); }
+
+  .rp-printers { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; flex-shrink: 0; }
+  .rp-printer { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--tp-divider); border-radius: 10px; opacity: 0.55; }
+  .rp-printer[aria-pressed="true"] { opacity: 1; border-color: var(--tp-accent); }
+  .rp-printer b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rp-slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .rp-slot { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; font-size: 11px; color: var(--tp-text-muted); }
+  .rp-slot span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .rp-sw { display: inline-block; flex-shrink: 0; width: 16px; height: 16px; border-radius: 50% !important; box-shadow: inset 0 0 0 1px var(--rp-line); }
+  .rp-sw.rp-l { width: 24px; height: 24px; }
+  .rp-sw.rp-none { box-shadow: none; border: 2px dashed var(--rp-line); }
+  .rp-sw.rp-what { box-shadow: none; border: 2px solid var(--rp-line); background: linear-gradient(135deg, transparent 45%, var(--rp-line) 45% 55%, transparent 55%); }
+
+  .rp-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
+  .rp-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--tp-divider); border-radius: 10px; background: var(--rp-tint); }
+  .rp-seg button { height: 26px; padding: 0 10px; border-radius: 7px; color: var(--tp-text-muted); white-space: nowrap; }
+  .rp-seg button[aria-pressed="true"] { background: var(--tp-paper); color: var(--tp-text); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
+  .rp-field { height: 32px; min-width: 0; padding: 0 10px; border: 1px solid var(--rp-line); border-radius: 8px; background: var(--tp-paper); }
+  .rp-search { flex: 1 1 140px; }
+  .rp-btn { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--tp-accent); border-radius: 8px; color: var(--tp-accent); font-weight: 600; white-space: nowrap; }
+  .rp-btn:hover:enabled { background: color-mix(in srgb, var(--tp-accent) 8%, transparent); }
+
+  .rp-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 8px; background: var(--rp-tint); flex-shrink: 0; }
+  .rp-note > span { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  .rp-note.rp-bad { background: color-mix(in srgb, var(--tp-error) 12%, transparent); }
+
+  .rp-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -16px; padding: 0 16px 16px; }
+  .rp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+  .rp-card { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 10px; border: 1px solid var(--tp-divider); border-radius: 10px; align-items: start; }
+  .rp-pic { width: 96px; height: 96px; border-radius: 7px; overflow: hidden; background: var(--rp-tint); }
+  .rp-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .rp-body { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .rp-name { font-size: 14px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .rp-name:hover { text-decoration: underline; }
+  .rp-where { font-weight: 600; }
+  .rp-where.rp-ok { color: var(--rp-ok); }
+  .rp-dim { color: var(--tp-text-muted); font-size: 12px; overflow-wrap: anywhere; }
+  .rp-rows { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; }
+  .rp-rows li { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+  .rp-pair { display: inline-flex; }
+  .rp-pair .rp-sw + .rp-sw { margin-left: -5px; }
+  .rp-swap { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; }
+  .rp-swap .rp-sw { margin-top: 1px; }
+  .rp-head { grid-column: 1 / -1; margin: 4px 0 0; font-size: 14px; font-weight: 600; }
+  .rp-grade { font-size: 12px; white-space: nowrap; }
+  .rp-grade.rp-same { color: var(--rp-ok); }
+  .rp-grade.rp-close { color: var(--rp-near); }
+  .rp-rows i { font-style: normal; font-weight: 600; color: var(--tp-accent); }
+  .rp-warn { font-size: 12px; font-weight: 600; color: var(--rp-near); }
+  .rp-empty { padding: 32px 12px; text-align: center; color: var(--tp-text-muted); }
+  .rp-more { display: flex; justify-content: center; padding-top: 12px; }
+  @media (max-width: 640px) {
+    .rp { display: block; overflow-y: auto; }
+    .rp > * { margin-bottom: 12px; }
+    .rp-note { margin-bottom: 12px; }
+    .rp-printers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rp-printer b { white-space: normal; }
+    .rp-slot span:last-child { white-space: normal; text-align: center; }
+    .rp-list { overflow: visible; }
+    .rp-grid { grid-template-columns: 1fr; }
+  }
+</style>
+<div class="rp">
+  <div class="rp-printers" data-printers role="group"></div>
+  <div class="rp-bar">
+    <div class="rp-seg" data-tabs role="group"></div>
+    <input class="rp-field rp-search" type="search" data-search>
+    <select class="rp-field" data-mode></select>
+    <select class="rp-field" data-min></select>
+    <button type="button" class="rp-btn" data-act="refresh"></button>
+  </div>
+  <div data-notes aria-live="polite" style="display: contents"></div>
+  <div class="rp-list" data-list></div>
+</div>
