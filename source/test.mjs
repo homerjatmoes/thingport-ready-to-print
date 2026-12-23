@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import zlib from "node:zlib";
+import { bucketOf, colourDistance, nameOf } from "./colour.js";
 import { applyEdit, changesOf, editFrom, readEdits, rowsOf } from "./edits.js";
 import { byColor, colorsOf, plateWith } from "./bycolor.js";
 import { openZip, paintSlot, readThreeMf, recolor } from "./threemf.js";
@@ -390,4 +391,32 @@ test("a gradient matches only prints set to it, and takes models with no color",
   assert.equal(byColor(model([f("PLA", "#FF3B30")]), [SUNSET]).status, null);
   assert.equal(byColor({ files: [] }, [SUNSET]).status, "none");
   assert.deepEqual(colorsOf([sunset, spool("PLA", RED)]).map((c) => c.hex), [RED, SUNSET]);
+});
+
+// The Filament shelf fork's own cases (its source/test_shelf.mjs), so both tools name colors alike.
+test("a color gets its plain name", () => {
+  assert.equal(nameOf("#F3F2EE"), "white");
+  assert.equal(nameOf("#1B1B1D"), "black");
+  assert.equal(nameOf("#C62828"), "red");
+});
+test("names and buckets go by hue: blues stay blue, dark purple is indigo", () => {
+  const cases = [
+    ["#0000FF", "blue", "blue"], ["#192FA6", "blue", "blue"], ["#0A2989", "navy", "blue"], ["#11204B", "navy", "blue"],
+    ["#21003F", "indigo", "purple"], ["#7142A3", "purple", "purple"], ["#AEEAFF", "cyan", "blue"], ["#15A9C2", "cyan", "blue"],
+    ["#FFFF00", "yellow", "yellow"], ["#C4D100", "lime", "green"], ["#EEE7D4", "beige", "beige"], ["#E7E7DE", "white", "white"],
+    ["#D5D8DD", "lightGrey", "grey"], ["#2B4739", "green", "green"], ["#825244", "brown", "brown"], ["#E3B5D9", "pink", "pink"],
+    ["#800020", "red", "red"], ["#F57C00", "orange", "orange"], ["#D4AF37", "gold", "yellow"],
+  ];
+  for (const [hex, name, bucket] of cases) {
+    assert.equal(nameOf(hex), name, `${hex} name`);
+    assert.equal(bucketOf(hex), bucket, `${hex} bucket`);
+  }
+});
+test("matching still goes by CIEDE2000, not by name", () => {
+  assert.ok(Math.abs(colourDistance("#FFFFFF", "#000000") - 100) < 0.01);
+  // Both are "blue", and too far apart to stand in for each other; these two have different names and are close.
+  assert.equal(nameOf("#0000FF"), nameOf("#1F5FBF"));
+  assert.equal(grade(f("PLA", "#0000FF"), spool("PLA", "#1F5FBF")), null);
+  assert.notEqual(nameOf("#EEE7D4"), nameOf("#E7E7DE"));
+  assert.ok(grade(f("PLA", "#EEE7D4"), spool("PLA", "#E7E7DE")));
 });

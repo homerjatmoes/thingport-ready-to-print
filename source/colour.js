@@ -107,6 +107,7 @@ export const NAMED = [
   ["cyan", "#29B6F6"],
   ["blue", "#1F5FBF"],
   ["navy", "#1A2A6C"],
+  ["indigo", "#3A1A6B"],
   ["purple", "#7B3FA0"],
   ["pink", "#F06292"],
 ];
@@ -127,18 +128,68 @@ export const PALETTE = [
   "beige",
 ].map((name) => [name, NAMED.find(([named]) => named === name)[1]]);
 
-const nearest = (hex, list) => {
-  let best = list[0][0];
-  let distance = Infinity;
-  for (const [name, reference] of list) {
-    const d = colourDistance(hex, reference);
-    if (d < distance) [best, distance] = [name, d];
+// Naming and the filter's buckets go by hue first, then lightness and chroma, the way people sort colours by eye.
+// (Changed in this fork: the original took the nearest named colour by CIEDE2000, which is made for small
+// differences; across big gaps it put pure blue under purple, dark blues under black, pale blues under white.)
+
+/** A hex as OKLCH: lightness 0..1, chroma, hue in degrees. */
+export function oklch(hex) {
+  const n = parseInt(normaliseHex(hex).slice(1, 7), 16);
+  const lin = (c) => {
+    c /= 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const r = lin(n >> 16);
+  const g = lin((n >> 8) & 255);
+  const b = lin(n & 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return [L, Math.hypot(A, B), ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360];
+}
+
+/** The name a hex is called, as a key under `colour.`. */
+export function nameOf(hex) {
+  const [L, C, h] = oklch(hex);
+  // Grey unless there's clearly a tint; very light colours show a tint at lower chroma (bone white is beige).
+  if (C < 0.02 || (C < 0.035 && L <= 0.85)) {
+    if (L > 0.9) return "white";
+    if (L > 0.78) return "lightGrey";
+    if (L > 0.5) return "grey";
+    if (L > 0.32) return "darkGrey";
+    return "black";
   }
-  return best;
-};
+  if (L < 0.18) return "black";
+  if (h < 15 || h >= 345) return L > 0.68 ? "pink" : "red";
+  if (h < 40) return C < 0.09 && L < 0.6 ? "brown" : L > 0.75 ? "pink" : "red";
+  if (h < 70) {
+    if (L < 0.55) return "brown";
+    return C < 0.08 && L > 0.75 ? "beige" : "orange";
+  }
+  if (h < 105) {
+    if (L > 0.75 && C < 0.08) return "beige";
+    if (L < 0.55) return "brown";
+    if (L < 0.8 && C < 0.15) return "gold";
+    return "yellow";
+  }
+  if (h < 116) return L > 0.88 ? "yellow" : L > 0.65 ? "lime" : "green";   // bright yellow reaches hue ~114
+  if (h < 140) return L > 0.65 ? "lime" : "green";
+  if (h < 172) return "green";
+  if (h < 188) return "teal";
+  if (h < 245) return L > 0.6 ? "cyan" : "blue";
+  if (h < 290) return L < 0.35 ? "navy" : "blue";
+  if (L < 0.3) return "indigo";
+  return h > 320 && L > 0.65 ? "pink" : L > 0.78 ? "pink" : "purple";
+}
 
-/** The name a hex is closest to, as a key under `colour.`. */
-export const nameOf = (hex) => nearest(hex, NAMED);
+/** The palette colour the shelf's colour filter puts a hex under. */
+export function bucketOf(hex) {
+  const name = nameOf(hex);
+  if (name === "darkGrey") return oklch(hex)[0] < 0.4 ? "black" : "grey";
+  return BUCKET[name] ?? name;
+}
 
-/** The palette colour a hex is closest to: the shelf's colour filter puts it there. */
-export const bucketOf = (hex) => nearest(hex, PALETTE);
+const BUCKET = { lightGrey: "grey", gold: "yellow", lime: "green", teal: "green", cyan: "blue", navy: "blue", indigo: "purple" };

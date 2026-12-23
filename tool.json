@@ -1,7 +1,7 @@
 {
   "name": "Ready to print",
   "description": "Finds the models in your library that print with the filament loaded in your printers right now, plate by plate, or by any color you pick. Reads what's loaded from SpoolSwitch (Spoolman).",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "author": "homerjatmoes",
   "authorUrl": "https://github.com/homerjatmoes",
   "window": {

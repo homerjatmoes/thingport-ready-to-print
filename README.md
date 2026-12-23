@@ -71,6 +71,8 @@ which is usually a sliced one; the card says so when it doesn't.
 
 - The material family must be the same (PLA Matte and PLA Silk both count as PLA).
 - Colors use CIEDE2000: up to 6 is exact, up to 15 is close, as in Thingport's Filament shelf.
+- Color names ("navy", "indigo") are only labels and never decide a match. They go by hue first, as in the
+  [Filament shelf fork](https://github.com/homerjatmoes/thingport-spoolswitch-shelf), so blues stay blue.
 - Every filament gets its own slot. Two spools claiming one slot are ignored until that's fixed.
 - A spool with no color in Spoolman, only counts under **Any colors**. A dual-color or gradient one also
   matches a filament you set to it in **Edit colors**.
